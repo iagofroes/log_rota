@@ -13,6 +13,7 @@ const files = {
   '/js/geo.js': ['js/geo.js', 'text/javascript'],
   '/js/route.js': ['js/route.js', 'text/javascript'],
   '/js/trechos.js': ['js/trechos.js', 'text/javascript'],
+  '/js/planob.js': ['js/planob.js', 'text/javascript'],
 };
 
 createServer(async (req, res) => {

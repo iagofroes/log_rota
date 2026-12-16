@@ -1,12 +1,13 @@
-# Log Rota: documentação técnica
+# Rotaxé: documentação técnica
 
 Atualizado em 16/12/2026
 
 ## Visão geral
 
-O Log Rota é um app web que monta a rota de entregas a partir de fotos das etiquetas, sem o entregador digitar endereço. Está na fase de MVP: roda localmente, para teste.
+O Rotaxé é um app web que monta a rota de entregas a partir de fotos das etiquetas, sem o entregador digitar endereço. Está na fase de MVP: roda localmente, para teste.
 
-- Lê o endereço do destinatário pela foto, usando o Google Gemini
+- Lê o endereço do destinatário pela foto, usando o Google Gemini, e o código do pacote pelo código de barras
+- Se a IA não estiver disponível, guarda a foto e permite ler sem IA (OCR no celular, código de barras e memória de CEPs)
 - Localiza cada endereço no mapa (OpenStreetMap)
 - Junta numa parada só os pacotes com mesma rua, número e CEP
 - Calcula a ordem de entrega com menor tempo de deslocamento (OSRM)
@@ -31,14 +32,14 @@ O Log Rota é um app web que monta a rota de entregas a partir de fotos das etiq
 
 ### Uso diário
 
-O app tem três abas, na ordem do dia.
+O app tem três abas, na ordem do dia. Os botões mais usados ficam presos no rodapé: **Tirar foto** em Organizar, **Entregue** e **Não entregue** em Entregar. Com a rota gerada, o mapa e o seletor de modo ficam atrás do botão **Mapa e rota**. Depois de marcar um pacote, **Desfazer** aparece por 5 segundos.
 
 **1. Organizar**
 
 1. **Tirar foto** ou **Galeria** (aceita várias fotos de uma vez). **Digitar** adiciona um endereço à mão
 2. A cada pacote lido aparece em que grupo colocá-lo, por exemplo "Coloque no grupo B". Cada rua é um grupo
 3. Toque num grupo para ver os endereços dele e, se precisar, **Editar** ou remover um pacote
-4. Depois de ler tudo, ajuste **Pacotes por sacola** (padrão 20) e toque em **Terminei de ler: dividir ruas longas**. O app diz quais grupos separar em mais de uma sacola
+4. Depois de dividir, o botão **Começar entregas** leva para a aba Entregar. Antes disso: ajuste **Pacotes por sacola** (padrão 20) e toque em **Terminei de ler: dividir ruas longas**. O app diz quais grupos separar em mais de uma sacola
 5. Dentro de um grupo dividido, **Mover para** troca um endereço de trecho. **Avenida movimentada** refaz os trechos daquela rua com um lado por vez (pares e ímpares)
 
 **2. Entregar**
@@ -61,6 +62,16 @@ O app tem três abas, na ordem do dia.
 **Achar um pacote**
 
 O campo **Achar pacote**, no topo das três abas, busca por qualquer parte do código (bastam os 4 últimos dígitos) ou pelo nome, e mostra a sacola, o endereço e se já foi entregue. O código pode ser corrigido ou preenchido em **Editar**.
+
+**Quando a IA não funciona**
+
+A foto não se perde: fica em **fotos aguardando leitura**, na aba Organizar, mesmo fechando o app. Em cada foto há três opções:
+
+- **Ler sem IA**: o celular lê o código de barras e tenta achar CEP, rua e número. Abre o formulário preenchido, com a foto em cima, para conferir e salvar. Na primeira vez precisa de internet para baixar o leitor
+- **Tentar com IA**: tenta de novo na hora. Se a falha foi de sinal, limite ou servidor, o app também tenta sozinho a cada minuto e quando a internet volta
+- **Descartar**: apaga a foto
+
+No formulário, digitar o **CEP** preenche rua e bairro, e **Ler o código de barras com a câmera** preenche o código do pacote.
 
 ### Avisos na tela
 
@@ -99,6 +110,7 @@ flowchart TD
 | `js/geo.js` | Geocodificação com as tentativas em cascata |
 | `js/route.js` | Modos de deslocamento, matriz de tempos e algoritmo de ordenação |
 | `js/trechos.js` | Divisão de uma rua em trechos (sacolas) |
+| `js/planob.js` | Código de barras, OCR, memória de CEPs e fila de fotos |
 | `server.mjs` | Servidor local de arquivos, só para teste |
 
 ## Detalhes técnicos
@@ -112,6 +124,14 @@ flowchart TD
 - O nome é exibido sem códigos entre parênteses, e a frase "autorizo a entrega ... para X" é separada do complemento e mostrada como "Se não estiver: entregar para X".
 - O prompt manda ignorar remetente, devolução e nota fiscal, e não inventar campos.
 - Erros 429 e 503 são repetidos até 2 vezes, com espera de 5 s e 10 s.
+
+### Plano B (sem IA)
+
+- **Código de barras**: `barcode-detector` 3.0.0 (ZXing em WebAssembly), carregado por CDN. Procura um código da J&T em Code 128 e QR (no QR do Mercado Livre ele vem dentro de um JSON). Roda em toda foto, inclusive quando a IA funciona, e tem prioridade sobre o código lido pela IA.
+- **OCR**: Tesseract.js 5.1.1 em português, no próprio aparelho, carregado só quando usado. Só aceita CEP da Bahia escrito na mesma linha de "CEP" ou "Salvador", para não pegar o CEP do remetente. O resultado sempre passa pela tela de conferência.
+- **Memória de CEPs**: CEP -> rua, bairro, cidade e UF, aprendida das leituras da IA sem dúvida e, com prioridade, do que a pessoa confere ou digita. CEP desconhecido é consultado no ViaCEP.
+- **Fila de fotos**: IndexedDB (`logrota`, store `fotos`).
+- Teste com as 6 etiquetas de exemplo em 16/12/2026: código da J&T lido em 6 de 6; CEP correto pelo OCR em 4 de 6.
 
 ### Localização no mapa
 
@@ -155,7 +175,7 @@ Entre vários resultados de rua, ganha o que bate com os 5 primeiros dígitos do
 
 ### Rota no Google Maps
 
-O link usa as [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), sem chave e sem custo. Cada link leva até 10 paradas (9 `waypoints` + o destino), sem origem, então o Maps parte de onde a pessoa está. Vai o endereço com número, ou a coordenada se o pino foi ajustado à mão. O Maps não devolve nada ao app: a entrega continua sendo marcada no Log Rota.
+O link usa as [Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), sem chave e sem custo. Cada link leva até 10 paradas (9 `waypoints` + o destino), sem origem, então o Maps parte de onde a pessoa está. Vai o endereço com número, ou a coordenada se o pino foi ajustado à mão. O Maps não devolve nada ao app: a entrega continua sendo marcada no Rotaxé.
 
 ### Armazenamento
 
@@ -166,6 +186,7 @@ Tudo fica no `localStorage` do navegador, sem conta e sem sincronização entre 
 | `logrota.v1` | Paradas, pacotes com status, letras dos grupos e ponto de partida |
 | `logrota.key` | Chave da API do Gemini, sem criptografia |
 | `logrota.model` | Modelo do Gemini escolhido |
+| `logrota.ceps` | Memória de CEPs. Não é apagada ao encerrar o dia |
 
 ## Histórico de edições
 
@@ -173,6 +194,8 @@ Cada nova alteração entra como uma linha no topo desta tabela.
 
 | Data | Edição | Como foi verificado |
 | --- | --- | --- |
+| 16/12/2026 | App renomeado para **Rotaxé**; tela de entrega com os botões no rodapé e o mapa recolhido; Desfazer na hora; câmera no rodapé e botão Começar entregas; traçado da rota mantido ao recarregar; aviso de pacotes pendentes ao encerrar o dia | Teste no Edge headless em tela de 360 x 740; testes anteriores repetidos. Não testado em um celular |
+| 16/12/2026 | Plano B para quando a IA falha: fila de fotos, leitura de código de barras, OCR no celular e memória de CEPs; o código de barras passa a corrigir o código lido pela IA | Teste no Edge headless com as fotos reais, OCR e código de barras reais, e Gemini simulado fora do ar, com chave errada e voltando; testes anteriores repetidos. Não testado em um celular |
 | 16/12/2026 | Segunda tentativa: escolher os não entregues no Resumo e **Reorganizar e entregar de novo**, com rota refeita a partir do GPS e o motivo anterior visível | Teste no Edge headless com GPS simulado, com e sem permissão; testes anteriores repetidos |
 | 16/12/2026 | Botão **Abrir a rota no Maps**, com as paradas pendentes da sacola em ordem, dividido em partes de 10 | Teste no Edge headless conferindo os links gerados; testes anteriores repetidos. Não testado no app do Google Maps em um celular |
 | 16/12/2026 | Rótulo "Código do pacote" em todos os lugares onde o código aparece | Teste no Edge headless e conferência da tela; testes anteriores repetidos |
@@ -196,7 +219,9 @@ O ponto mais importante: a leitura das fotos pelo Gemini ainda não foi testada 
 - As fotos têm nome e endereço de clientes e são enviadas ao Google. No plano grátis do Gemini, o Google pode usar esse conteúdo para treinar modelos.
 - A chave do Gemini fica no navegador de cada pessoa. Antes de distribuir o app, ela deve ir para um backend.
 - O GPS não funciona no celular enquanto o app for servido em http.
-- Não funciona offline.
+- Não funciona totalmente offline: o mapa, a rota e o primeiro uso do OCR precisam de internet.
+- O OCR erra em plástico amassado ou com reflexo; em 2 das 6 etiquetas de teste não achou o CEP.
+- A memória de CEPs é por aparelho.
 
 ## Próximos passos
 

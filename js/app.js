@@ -2,6 +2,7 @@ import { readLabel } from './extract.js';
 import { geocode } from './geo.js';
 import { bestRoute, MODES } from './route.js';
 import { divide, place, describe } from './trechos.js';
+import { queue, learn, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
 
 const $ = sel => document.querySelector(sel);
 const STORE = 'logrota.v1';
@@ -179,6 +180,34 @@ function addPackage(data, duvida) {
   return stop;
 }
 
+let toastTimer;
+function offerUndo(pkgs, message) {
+  const before = pkgs.map(p => [p, p.status, p.motivo]);
+  return () => {
+    const toast = $('#toast');
+    toast.hidden = false;
+    toast.querySelector('span').textContent = message;
+    toast.querySelector('button').onclick = () => {
+      for (const [p, st, motivo] of before) Object.assign(p, { status: st, motivo });
+      hideToast();
+      save();
+      render();
+    };
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 5000);
+  };
+}
+function hideToast() {
+  clearTimeout(toastTimer);
+  $('#toast').hidden = true;
+}
+
+function deliver(pkgs) {
+  const show = offerUndo(pkgs, pkgs.length > 1 ? `${pkgs.length} pacotes entregues` : 'Entregue');
+  setPackages(pkgs, 'entregue');
+  show();
+}
+
 function setPackages(pkgs, newStatus, motivo = '') {
   for (const p of pkgs) Object.assign(p, { status: newStatus, motivo });
   status('');
@@ -201,46 +230,178 @@ function askReason() {
 
 async function notDelivered(pkgs) {
   const motivo = await askReason();
-  if (motivo) setPackages(pkgs, 'nao', motivo);
+  if (!motivo) return;
+  const show = offerUndo(pkgs, `Não entregue: ${motivo}`);
+  setPackages(pkgs, 'nao', motivo);
+  show();
 }
+
+// Lê uma foto com a IA e põe o pacote na lista. Devolve um aviso para a pessoa, ou ''.
+// Lança erro se a IA não respondeu ou não achou endereço: aí a foto vai para a fila.
+async function readPhoto(blob) {
+  if (!config().key) throw Object.assign(new Error('falta a chave do Gemini em Config'), { noKey: true });
+  // O leitor de código de barras é baixado no primeiro uso: com sinal ruim, a leitura não espera por ele.
+  const barcodes = Promise.race([readBarcodes(blob), new Promise(ok => setTimeout(ok, 6000, []))]);
+  const [d, bars] = await Promise.all([readLabel(blob, config()), barcodes]);
+  if (!d.rua && !d.cep) throw Object.assign(new Error('a IA não achou o endereço nessa foto'), { noAddress: true });
+  // O código de barras é mais confiável que o número lido pela IA. Com mais de um na foto, só desempata.
+  if (bars.length) {
+    const code = bars.length === 1 ? bars[0] : bars.find(c => c === cleanCode(d.rastreio));
+    if (code) Object.assign(d, { rastreio: code, codigos: [code, d.rastreio, ...(d.codigos ?? [])] });
+  }
+  if (!d.duvida) learn(addrOf(d), false);
+  const fixed = fixExisting(d);
+  if (fixed) {
+    signal(fixed);
+    return 'esse pacote já estava na lista, corrigi o código dele';
+  }
+  const stop = addPackage({ ...d, status: 'pendente', motivo: '' }, !!d.duvida);
+  if (!stop) return 'esse pacote já estava na lista';
+  signal(stop);
+  return '';
+}
+
+// Falhas passageiras (sem sinal, limite, servidor fora) são tentadas de novo sozinhas.
+const isTemporary = e => !e.noKey && !e.noAddress && (e.status == null || e.status === 429 || e.status >= 500);
+const reason = e => e instanceof TypeError ? 'sem internet' : e.name === 'TimeoutError' ? 'a IA demorou demais' : e.message;
 
 async function handleFiles(input) {
   const files = [...input.files];
   input.value = '';
   if (!files.length) return;
-  if (!config().key) {
-    status('Coloque a chave do Gemini em Config para o app ler as fotos.');
-    openConfig();
-    return;
-  }
   const problems = [];
+  let kept = 0;
   for (const [i, file] of files.entries()) {
     status(`Lendo etiqueta ${i + 1} de ${files.length}...`);
     try {
-      const d = await readLabel(file, config());
-      if (!d.rua && !d.cep) { problems.push(`foto ${i + 1}: não achei endereço`); continue; }
-      const fixed = fixExisting(d);
-      if (fixed) {
-        signal(fixed);
-        problems.push(`foto ${i + 1}: esse pacote já estava na lista, corrigi o código dele`);
-        continue;
-      }
-      const stop = addPackage({ ...d, status: 'pendente', motivo: '' }, !!d.duvida);
-      if (stop) signal(stop);
-      else problems.push(`foto ${i + 1}: esse pacote já estava na lista`);
+      const note = await readPhoto(file);
+      if (note) problems.push(`foto ${i + 1}: ${note}`);
     } catch (e) {
-      problems.push(`foto ${i + 1}: ${e.message}`);
+      await queue.add(file, reason(e), isTemporary(e));
+      kept++;
+      renderQueue();
     }
   }
+  if (kept) problems.push(`${plural(kept, 'foto ficou guardada', 'fotos ficaram guardadas')} logo abaixo, nada se perdeu`);
   status(problems.join(' · '));
+}
+
+// ---------- fotos aguardando ----------
+
+let working = false;
+let thumbs = [];
+
+async function retryPhoto(item) {
+  try {
+    const note = await readPhoto(item.blob);
+    await queue.remove(item.id);
+    status(note);
+    return true;
+  } catch (e) {
+    await queue.update({ ...item, error: reason(e), auto: isTemporary(e) });
+    return false;
+  }
+}
+
+async function retryQueue(onlyAuto) {
+  if (working || !navigator.onLine) return;
+  working = true;
+  renderQueue();
+  try {
+    for (const item of await queue.list()) {
+      if (onlyAuto && !item.auto) continue;
+      // Se a IA continua fora, não adianta insistir com as outras agora.
+      if (!(await retryPhoto(item)) && onlyAuto) break;
+    }
+  } finally {
+    working = false;
+    renderQueue();
+  }
+}
+
+async function readOffline(item) {
+  if (working) return;
+  working = true;
+  renderQueue();
+  status('Lendo a etiqueta no celular, sem IA. Leva alguns segundos...');
+  let found = {}, bars = [], note = '';
+  try {
+    [found, bars] = await Promise.all([
+      readWithoutAI(item.blob).catch(() => { note = 'Não consegui abrir o leitor de texto (precisa de internet na primeira vez). '; return {}; }),
+      readBarcodes(item.blob),
+    ]);
+  } finally {
+    working = false;
+    renderQueue();
+  }
+  status('');
+  note += found.rua || found.cep
+    ? 'Confira o endereço com a foto antes de salvar. Essa leitura não é da IA e pode errar.'
+    : 'Não consegui ler o endereço. Digite o CEP olhando a foto: rua e bairro se preenchem.';
+  const d = await editDialog({ cidade: 'Salvador', uf: 'BA', ...found, rastreio: bars.length === 1 ? bars[0] : '' }, { photo: item.blob, note });
+  if (!d) return;
+  if (!d.rua && !d.cep) return status('Faltou a rua ou o CEP. A foto continua guardada.');
+  learn(addrOf(d), true);
+  const stop = addPackage(d, false);
+  if (stop) signal(stop);
+  else status('Esse pacote já estava na lista.');
+  await queue.remove(item.id);
+  renderQueue();
+}
+
+async function renderQueue() {
+  const items = await queue.list().catch(() => []);
+  const box = $('#waiting');
+  thumbs.forEach(URL.revokeObjectURL);
+  thumbs = [];
+  box.hidden = !items.length;
+  box.replaceChildren();
+  if (!items.length) return;
+  box.append(
+    el('h2', { textContent: plural(items.length, 'foto aguardando leitura', 'fotos aguardando leitura') }),
+    el('p', { textContent: working ? 'Lendo...' : 'Quando a IA voltar, o app lê sozinho. Se tiver pressa, leia sem IA.' }),
+  );
+  for (const item of items) {
+    const src = URL.createObjectURL(item.blob);
+    thumbs.push(src);
+    box.append(el('div', { className: 'wait' },
+      el('img', { src, alt: 'Etiqueta aguardando leitura' }),
+      el('div', {},
+        el('small', { textContent: item.error }),
+        el('button', { className: 'primary', textContent: 'Ler sem IA', disabled: working, onclick: () => readOffline(item) }),
+        el('div', { className: 'row' },
+          el('button', { textContent: 'Tentar com IA', disabled: working, onclick: async () => {
+            working = true;
+            renderQueue();
+            status('Tentando com a IA...');
+            try { if (!(await retryPhoto(item))) status('A IA ainda não conseguiu. A foto continua guardada.'); }
+            finally { working = false; renderQueue(); }
+          } }),
+          el('button', { textContent: 'Descartar', disabled: working, onclick: async () => {
+            if (!confirm('Descartar essa foto? O pacote não vai entrar na lista.')) return;
+            await queue.remove(item.id);
+            renderQueue();
+          } }),
+        ),
+      ),
+    ));
+  }
 }
 
 // ---------- edição ----------
 
-function editDialog(values) {
+function editDialog(values, { photo, note } = {}) {
   const dlg = $('#dlg-edit');
   const form = dlg.querySelector('form');
   form.reset();
+  const img = $('#edit-photo');
+  img.hidden = !photo;
+  if (photo) {
+    img.src = URL.createObjectURL(photo);
+    dlg.addEventListener('close', () => URL.revokeObjectURL(img.src), { once: true });
+  }
+  $('#edit-note').hidden = !note;
+  $('#edit-note').textContent = note || '';
   for (const [k, v] of Object.entries(values)) if (form.elements[k]) form.elements[k].value = v ?? '';
   dlg.returnValue = '';
   dlg.showModal();
@@ -257,6 +418,7 @@ async function editPackage(stop, pkg) {
     return status('Já existe outro pacote com esse código. Nada foi alterado.');
   }
   $('#signal').hidden = true;
+  learn(addrOf(d), true);
   if (JSON.stringify(addrOf(d)) === JSON.stringify(stop.addr)) {
     // Endereço igual: não refaz a busca, para não perder um pino já ajustado.
     Object.assign(pkg, tidy({ nome: d.nome, complemento: d.complemento, recebedor: d.recebedor, rastreio: d.rastreio }));
@@ -292,12 +454,21 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 const layer = L.layerGroup().addTo(map);
 let line = null;
 let picking = false;
+let panelOpen = false;
 
 function clearRoute() {
-  line?.remove();
-  line = null;
   state.unitMin = {};
-  $('#summary').hidden = true;
+  state.line = null;
+  state.summary = '';
+  drawRoute();
+}
+
+// O traçado fica salvo: a página pode ser recarregada quando a pessoa vai ao Maps e volta.
+function drawRoute() {
+  line?.remove();
+  line = state.line ? L.polyline(state.line, { color: '#1463d6', weight: 4, opacity: .75 }).addTo(map) : null;
+  $('#summary').hidden = !state.summary;
+  $('#summary').textContent = state.summary || '';
 }
 
 function setStart(lat, lon) {
@@ -544,6 +715,7 @@ function renderGroups() {
   $('#empty').hidden = state.stops.length > 0;
   $('#close-box').hidden = !state.stops.length;
   $('#in-max').value = state.max;
+  $('#btn-go').hidden = !state.closed;
   $('#btn-close').textContent = state.closed ? 'Refazer a divisão das ruas' : 'Terminei de ler: dividir ruas longas';
 }
 
@@ -593,6 +765,12 @@ function renderDelivery() {
   list.replaceChildren();
   const pending = state.stops.filter(isPending);
 
+  // Com a rota pronta, a tela é da entrega; mapa e ajustes ficam atrás de um botão.
+  const focused = state.routed && pending.length > 0;
+  $('#btn-panel').hidden = !focused;
+  $('#btn-panel').textContent = panelOpen ? 'Fechar mapa e rota' : 'Mapa e rota';
+  $('#panel').hidden = focused && !panelOpen;
+
   if (!pending.length) {
     box.append(el('p', { className: 'empty', textContent: state.stops.length
       ? 'Todas as paradas foram finalizadas. Veja a aba Resumo.'
@@ -603,16 +781,19 @@ function renderDelivery() {
   const s = pending[0];
   const unit = unitOf(s);
   const bag = state.stops.filter(o => unitOf(o) === unit);
-  const bagPkgs = bag.flatMap(o => o.packages);
-  const done = bagPkgs.filter(p => p.status !== 'pendente').length;
-  const min = state.unitMin[unit];
+  const all = state.stops.flatMap(o => o.packages);
+  const done = all.filter(p => p.status !== 'pendente').length;
+  const min = state.unitMin?.[unit];
+  const bar = el('i');
+  bar.style.width = `${100 * done / all.length}%`;
   box.append(el('div', { className: 'bag' },
     el('span', { className: 'letter', textContent: unit }),
-    el('div', {},
+    el('div', { className: 'grow' },
       el('b', { textContent: `Pegue a sacola ${unit}` }),
       el('small', { textContent: [bag[0].addr.rua, s.trecho && describe(bag)].filter(Boolean).join(' · ') }),
-      el('small', { textContent: `${done} de ${plural(bagPkgs.length, 'pacote resolvido', 'pacotes resolvidos')}` +
+      el('small', { textContent: `${done} de ${plural(all.length, 'pacote', 'pacotes')}` +
         (min != null ? ` · ~${Math.max(1, Math.round(min))} min ${MODES[state.mode].verb}` : '') }),
+      el('div', { className: 'progress' }, bar),
     ),
   ));
   const open = s.packages.filter(p => p.status === 'pendente');
@@ -621,23 +802,25 @@ function renderDelivery() {
     el('h2', { textContent: title(s.addr) }),
     el('p', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
     callBox(s),
-    badges(s),
-    navLinks(s),
   );
+  // Os botões do pacote ficam presos embaixo, no alcance do polegar. Com vários pacotes, cada um tem os seus.
+  const single = open.length === 1;
   for (const p of open) {
     card.append(el('div', { className: 'deliver' },
       pkgInfo(p),
-      el('div', { className: 'row' },
-        el('button', { className: 'ok', textContent: 'Entregue', onclick: () => setPackages([p], 'entregue') }),
+      el('div', { className: single ? 'dock' : 'row' },
+        el('button', { className: 'ok', textContent: 'Entregue', onclick: () => deliver([p]) }),
         el('button', { className: 'no', textContent: 'Não entregue', onclick: () => notDelivered([p]) }),
       ),
     ));
   }
-  const bagLeft = pending.filter(o => unitOf(o) === unit);
-  if (bagLeft.length > 1) card.querySelector('.row').after(routeLinks(bagLeft));
-  if (open.length > 1) {
-    card.append(el('button', { className: 'wide ok', textContent: `Entreguei os ${open.length} pacotes`, onclick: () => setPackages(open, 'entregue') }));
+  if (!single) {
+    card.append(el('div', { className: 'dock' },
+      el('button', { className: 'ok', textContent: `Entreguei os ${open.length} pacotes`, onclick: () => deliver(open) })));
   }
+  card.append(badges(s), navLinks(s));
+  const bagLeft = pending.filter(o => unitOf(o) === unit);
+  if (bagLeft.length > 1) card.append(routeLinks(bagLeft));
   if (pending.length > 1) {
     card.append(el('button', { className: 'link', textContent: 'Pular por agora (vai pro fim da fila)', onclick: () => {
       state.stops = [...state.stops.filter(o => o !== s), s];
@@ -788,6 +971,7 @@ function render() {
 }
 
 function showTab(name) {
+  hideToast();
   for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
   for (const t of ['organizar', 'entregar', 'resumo']) $(`#tab-${t}`).hidden = t !== name;
   if (name === 'entregar') {
@@ -799,12 +983,48 @@ function showTab(name) {
 // ---------- ações ----------
 
 $('#search').oninput = renderSearch;
+$('#btn-go').onclick = () => { status(''); showTab('entregar'); scrollTo(0, 0); };
+$('#btn-panel').onclick = () => {
+  panelOpen = !panelOpen;
+  render();
+  if (panelOpen) { map.invalidateSize(); fit(); }
+};
+
+const editForm = $('#dlg-edit form');
+editForm.elements.cep.oninput = async e => {
+  const cep = e.target.value.replace(/\D/g, '');
+  if (cep.length !== 8) return;
+  const addr = await lookupCep(cep);
+  if (!addr || e.target.value.replace(/\D/g, '') !== cep) return;
+  // Só preenche o que está vazio: o que a pessoa escreveu vale mais.
+  for (const k of ['rua', 'bairro', 'cidade', 'uf']) if (!editForm.elements[k].value && addr[k]) editForm.elements[k].value = addr[k];
+};
+$('#in-scan').onchange = async e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const note = $('#edit-note');
+  note.hidden = false;
+  note.textContent = 'Lendo o código de barras...';
+  const codes = await readBarcodes(file);
+  if (codes.length === 1) {
+    editForm.elements.rastreio.value = codes[0];
+    note.textContent = 'Código lido: ' + codes[0];
+  } else {
+    note.textContent = codes.length ? 'Apareceu mais de um código na foto. Chegue mais perto de um só.' : 'Não achei o código. Tente mais perto e com luz.';
+  }
+};
+window.addEventListener('online', () => retryQueue(true));
+setInterval(async () => {
+  if ((await queue.list().catch(() => [])).some(i => i.auto)) retryQueue(true);
+}, 60000);
 $('#tabs').onclick = e => e.target.dataset.tab && showTab(e.target.dataset.tab);
 $('#in-camera').onchange = e => handleFiles(e.target);
 $('#in-galeria').onchange = e => handleFiles(e.target);
 $('#btn-manual').onclick = async () => {
   const d = await editDialog({ cidade: 'Salvador', uf: 'BA' });
   if (!d || !(d.rua || d.cep)) return;
+  learn(addrOf(d), true);
   const stop = addPackage(d, false);
   if (stop) signal(stop);
   else status('Esse pacote já estava na lista.');
@@ -870,22 +1090,35 @@ async function generateRoute() {
     state.stops = [...state.stops.filter(s => !isPending(s)), ...r.ordered, ...lost];
     clearRoute();
     state.unitMin = r.unitMin;
+    state.line = r.line;
+    state.routed = true;
+    panelOpen = false;
+    const pkgs = ok.reduce((n, s) => n + s.packages.filter(p => p.status === 'pendente').length, 0);
+    state.summary = `${plural(ok.length, 'parada', 'paradas')} · ${plural(pkgs, 'pacote', 'pacotes')}` +
+      (r.km != null ? ` · ${r.km.toFixed(1)} km · ~${Math.round(r.min)} min ${MODES[state.mode].verb}` : ' · rota em linha reta (sem serviço de ruas)');
+    drawRoute();
     save();
     render();
-    line = L.polyline(r.line, { color: '#1463d6', weight: 4, opacity: .75 }).addTo(map);
     fit();
-    const pkgs = ok.reduce((n, s) => n + s.packages.filter(p => p.status === 'pendente').length, 0);
-    $('#summary').textContent = `${plural(ok.length, 'parada', 'paradas')} · ${plural(pkgs, 'pacote', 'pacotes')}` +
-      (r.km != null ? ` · ${r.km.toFixed(1)} km · ~${Math.round(r.min)} min ${MODES[state.mode].verb}` : ' · rota em linha reta (sem serviço de ruas)');
-    $('#summary').hidden = false;
+    scrollTo(0, 0);
     status(lost.length ? `${plural(lost.length, 'parada ficou', 'paradas ficaram')} sem posição no mapa e foi pro fim da fila. Confira o endereço.` : '');
   } finally {
     btn.disabled = false;
   }
 }
 
-function clearAll() {
-  if (!confirm('Apagar todos os pacotes e o resumo do dia?')) return;
+async function clearAll() {
+  const left = state.stops.flatMap(s => s.packages).filter(p => p.status === 'pendente').length;
+  const photos = (await queue.list().catch(() => [])).length;
+  const warn = [
+    left && `Ainda ${left === 1 ? 'falta 1 pacote' : `faltam ${left} pacotes`} para entregar.`,
+    photos && `${photos === 1 ? 'Tem 1 foto' : `Tem ${photos} fotos`} aguardando leitura.`,
+  ].filter(Boolean);
+  if (!confirm(warn.length ? `${warn.join('\n')}\n\nApagar mesmo assim?` : 'Tudo resolvido. Apagar os pacotes e o resumo do dia?')) return;
+  state.routed = false;
+  panelOpen = false;
+  hideToast();
+  queue.clear().then(renderQueue);
   state.stops = [];
   state.groups = {};
   state.closed = false;
@@ -911,6 +1144,8 @@ $('#dlg-config').addEventListener('close', () => {
   localStorage.setItem('logrota.key', $('#cfg-key').value.trim());
   localStorage.setItem('logrota.model', $('#cfg-model').value.trim());
   status('');
+  // Com chave nova, as fotos que esperavam por ela podem ser lidas.
+  if (config().key) retryQueue(false);
 });
 
 // Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.
@@ -926,4 +1161,6 @@ for (const s of state.stops) {
 // Uma busca interrompida por recarregar a página recomeça sozinha.
 state.stops.filter(s => s.precision === 'buscando').forEach(locate);
 render();
+drawRoute();
 save();
+renderQueue();

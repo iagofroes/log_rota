@@ -70,6 +70,6 @@ export async function readLabel(file, { key, model }) {
       continue;
     }
     const err = await res.json().catch(() => null);
-    throw new Error(`Gemini (${res.status}): ${err?.error?.message ?? res.statusText}`);
+    throw Object.assign(new Error(`Gemini (${res.status}): ${err?.error?.message ?? res.statusText}`), { status: res.status });
   }
 }

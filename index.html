@@ -4,13 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d7263d">
-  <title>Log Rota</title>
+  <title>Rotaxé</title>
+  <meta name="application-name" content="Rotaxé">
+  <meta name="apple-mobile-web-app-title" content="Rotaxé">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <h1>Log Rota</h1>
+    <h1>Rotaxé</h1>
     <button id="btn-config" class="ghost">Config</button>
   </header>
 
@@ -41,30 +43,35 @@
         <button id="btn-manual" class="btn">Digitar</button>
       </div>
 
+      <div id="waiting" class="waiting" hidden></div>
       <div id="signal" class="signal" hidden></div>
       <div id="close-box" class="close" hidden>
         <label>Pacotes por sacola
           <input id="in-max" type="number" min="3" max="200" inputmode="numeric">
         </label>
-        <button id="btn-close" class="btn primary wide"></button>
+        <button id="btn-go" class="btn primary wide" hidden>Começar entregas →</button>
+        <button id="btn-close" class="btn wide"></button>
       </div>
       <div id="groups"></div>
       <p id="empty" class="empty">Nenhum pacote ainda. Tire uma foto da etiqueta.</p>
     </section>
 
     <section id="tab-entregar" hidden>
-      <div id="modes" class="modes"></div>
-      <div id="map"></div>
-      <div class="start">
-        <span id="start-label"></span>
-        <button id="btn-gps">Minha localização</button>
-        <button id="btn-pick">Marcar no mapa</button>
-      </div>
+      <div id="current"></div>
 
-      <button id="btn-route" class="btn primary wide">Gerar melhor rota</button>
+      <button id="btn-panel" class="btn panel-toggle" hidden></button>
+      <div id="panel">
+        <div id="modes" class="modes"></div>
+        <div id="map"></div>
+        <div class="start">
+          <span id="start-label"></span>
+          <button id="btn-gps">Minha localização</button>
+          <button id="btn-pick">Marcar no mapa</button>
+        </div>
+        <button id="btn-route" class="btn primary wide">Gerar melhor rota</button>
+      </div>
       <p id="summary" class="summary" hidden></p>
 
-      <div id="current"></div>
       <ul id="queue"></ul>
     </section>
 
@@ -72,6 +79,11 @@
       <div id="report"></div>
     </section>
   </main>
+
+  <div id="toast" class="toast" hidden>
+    <span></span>
+    <button>Desfazer</button>
+  </div>
 
   <dialog id="dlg-config">
     <form method="dialog">
@@ -96,16 +108,21 @@
     <form method="dialog">
       <button value="ok" hidden></button>
       <h2>Endereço do pacote</h2>
-      <label>Destinatário <input name="nome"></label>
-      <label>Código do pacote <input name="rastreio" autocomplete="off"></label>
+      <img id="edit-photo" class="edit-photo" alt="Foto da etiqueta" hidden>
+      <p id="edit-note" class="edit-note" hidden></p>
+      <label>CEP <input name="cep" inputmode="numeric" placeholder="preenche rua e bairro"></label>
       <label>Rua <input name="rua"></label>
       <label>Número <input name="numero"></label>
+      <label>Destinatário <input name="nome"></label>
+      <label>Código do pacote <input name="rastreio" autocomplete="off"></label>
+      <label class="btn scan">Ler o código de barras com a câmera
+        <input id="in-scan" type="file" accept="image/*" capture="environment" hidden>
+      </label>
       <label>Complemento / referência <input name="complemento"></label>
       <label>Se não estiver, entregar para <input name="recebedor"></label>
       <label>Bairro <input name="bairro"></label>
       <label>Cidade <input name="cidade"></label>
       <label>UF <input name="uf" maxlength="2"></label>
-      <label>CEP <input name="cep" inputmode="numeric"></label>
       <div class="row">
         <button value="cancel" formnovalidate>Cancelar</button>
         <button value="ok" class="primary">Salvar</button>

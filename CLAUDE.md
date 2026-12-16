@@ -1,4 +1,4 @@
-# Log Rota
+# Rotaxé
 
 A documentação do projeto fica em [DOCUMENTACAO.md](DOCUMENTACAO.md), em português.
 

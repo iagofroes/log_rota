@@ -6,7 +6,7 @@ header h1 { margin: 0; font-size: 19px; }
 #tabs { display: flex; position: sticky; top: 0; z-index: 10; background: #fff; border-bottom: 1px solid #e2e5e9; }
 #tabs button { flex: 1; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 12px 4px; font-size: 14px; color: #666; }
 #tabs button.on { border-bottom-color: #d7263d; color: #1c1e21; font-weight: 600; }
-main { max-width: 640px; margin: 0 auto; padding: 12px; }
+main { max-width: 640px; margin: 0 auto; padding: 12px 12px calc(150px + env(safe-area-inset-bottom)); }
 button, .btn { font: inherit; border: 1px solid #cfd3d8; border-radius: 10px; background: #fff; color: inherit; padding: 10px 12px; cursor: pointer; text-align: center; text-decoration: none; }
 button.primary, .btn.primary { background: #d7263d; border-color: #d7263d; color: #fff; font-weight: 600; }
 button.ok { background: #1d7a32; border-color: #1d7a32; color: #fff; font-weight: 600; }
@@ -17,7 +17,20 @@ button:disabled { opacity: .5; cursor: default; }
 .wide { width: 100%; margin-top: 10px; padding: 14px; }
 .row { display: flex; gap: 8px; margin-top: 10px; }
 .row > * { flex: 1; }
-.actions { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 8px; }
+.actions, .dock { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid #e2e5e9; box-shadow: 0 -4px 14px #0000000d; }
+.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.actions .primary { grid-column: 1 / -1; padding: 16px; font-size: 18px; }
+.dock { display: grid; gap: 8px; }
+.dock button { padding: 16px 8px; font-size: 17px; }
+.dock .ok { padding: 19px 8px; font-size: 20px; }
+.dock .no { padding: 12px 8px; font-size: 15px; }
+.progress { height: 6px; margin-top: 6px; border-radius: 3px; background: #ffffff26; overflow: hidden; }
+.progress i { display: block; height: 100%; background: #3ecf5f; }
+.bag .grow { flex: 1; }
+.panel-toggle { width: 100%; margin-top: 12px; }
+#panel { margin-top: 12px; }
+.toast { position: fixed; z-index: 30; left: 12px; right: 12px; bottom: calc(150px + env(safe-area-inset-bottom)); max-width: 616px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 14px; border-radius: 12px; background: #1c1e21; color: #fff; font-size: 14px; pointer-events: none; }
+.toast button { pointer-events: auto; background: none; border: 0; color: #7db0ff; font-weight: 600; }
 .status { margin: 0 0 12px; padding: 10px; border-radius: 10px; background: #fff3cd; font-size: 14px; }
 .summary { text-align: center; font-weight: 600; }
 .empty { text-align: center; color: #888; margin-top: 24px; }
@@ -128,6 +141,19 @@ button:disabled { opacity: .5; cursor: default; }
 .result.pick { align-items: flex-start; cursor: pointer; }
 .result.pick input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: #d7263d; flex: none; }
 #report .hint { margin: 0; }
+
+.waiting { margin-top: 12px; display: grid; gap: 8px; }
+.waiting h2 { margin: 0; font-size: 15px; }
+.waiting p { margin: 0; font-size: 12px; color: #777; }
+.wait { display: flex; gap: 10px; background: #fff; border: 2px solid #e0b000; border-radius: 12px; padding: 8px; }
+.wait img { width: 76px; height: 100px; object-fit: cover; border-radius: 8px; flex: none; background: #eee; }
+.wait > div { flex: 1; min-width: 0; display: grid; gap: 6px; align-content: start; }
+.wait small { color: #7a5b00; font-size: 12px; overflow-wrap: anywhere; }
+.wait button { padding: 9px 6px; font-size: 13px; }
+.wait .row { margin-top: 0; gap: 6px; }
+.edit-photo { display: block; width: 100%; max-height: 42vh; object-fit: contain; background: #111; border-radius: 10px; }
+.edit-note { margin: 8px 0 0; padding: 8px; border-radius: 9px; background: #fff3cd; font-size: 13px; }
+dialog label.btn.scan { display: block; color: #1d4f91; background: #e8f0fc; border-color: #c5d8f5; font-size: 14px; }
 
 .pin { border-radius: 50%; background: #d7263d; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px #0006; display: grid !important; place-items: center; font: 700 12px system-ui; }
 .pin.approx { background: #c98a00; }
