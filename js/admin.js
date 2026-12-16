@@ -95,7 +95,7 @@ $('#copiar').onclick = async () => {
 
 // ---------- testes de segurança ----------
 
-const ARQUIVOS = ['index.html', 'admin.html', 'style.css', 'js/app.js', 'js/admin.js', 'js/config.js', 'js/extract.js', 'js/prompt.js', 'js/geo.js', 'js/route.js', 'js/trechos.js', 'js/planob.js'];
+const ARQUIVOS = ['index.html', 'admin.html', 'style.css', 'js/app.js', 'js/admin.js', 'js/config.js', 'js/extract.js', 'js/prompt.js', 'js/geo.js', 'js/route.js', 'js/trechos.js', 'js/planob.js', 'js/tarefas.js', 'js/equipe.js'];
 const PADRAO_CHAVE = /AIza[0-9A-Za-z_-]{30,}/;
 
 async function testes() {

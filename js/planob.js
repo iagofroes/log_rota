@@ -1,6 +1,8 @@
 // Plano B para quando a IA não está disponível: código de barras, OCR no aparelho,
 // memória de CEPs já vistos e fila de fotos esperando leitura.
 
+import { atual } from './tarefas.js';
+
 const plain = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const words = s => plain(s).replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -141,6 +143,8 @@ export async function readWithoutAI(blob) {
 }
 
 // ---------- fila de fotos ----------
+// Cada foto pertence à tarefa em que foi tirada. As de antes das tarefas existirem são da primeira.
+const daTarefa = i => (i.tarefa ?? 'v1') === atual().id;
 
 function db() {
   return new Promise((ok, fail) => {
@@ -166,9 +170,9 @@ async function tx(mode, fn) {
 }
 
 export const queue = {
-  list: () => tx('readonly', s => s.getAll()),
-  add: (blob, error, auto) => tx('readwrite', s => s.add({ blob, error, auto })),
+  list: async () => (await tx('readonly', s => s.getAll())).filter(daTarefa),
+  add: (blob, error, auto) => tx('readwrite', s => s.add({ blob, error, auto, tarefa: atual().id })),
   update: item => tx('readwrite', s => s.put(item)),
   remove: id => tx('readwrite', s => s.delete(id)),
-  clear: () => tx('readwrite', s => s.clear()),
+  clear: async () => { for (const i of await queue.list()) await queue.remove(i.id); },
 };

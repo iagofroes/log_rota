@@ -2,11 +2,13 @@ import { readLabel } from './extract.js';
 import { geocode } from './geo.js';
 import { bestRoute, MODES } from './route.js';
 import { SERVIDOR } from './config.js';
+import * as tarefas from './tarefas.js';
+import { eu, criarSala, sincronizar } from './equipe.js';
 import { divide, place, describe } from './trechos.js';
 import { queue, learn, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
 
 const $ = sel => document.querySelector(sel);
-const STORE = 'logrota.v1';
+const STORE = tarefas.STORE;
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
 // stops: [{ id, addr, lat, lon, precision, duvida, packages: [{ id, nome, complemento, rastreio, status, motivo }] }]
@@ -15,7 +17,9 @@ const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 // closed: a leitura terminou e as ruas longas foram divididas em trechos (stop.trecho). sides: ruas feitas um lado por vez.
 let state = { stops: [], start: null, groups: {}, closed: false, max: 20, mode: 'pe', sides: {}, unitMin: {} };
 try { state = { ...state, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch {}
-const save = () => localStorage.setItem(STORE, JSON.stringify(state));
+let syncSoon = () => {};
+const persist = () => localStorage.setItem(STORE, JSON.stringify(state));
+const save = () => { persist(); syncSoon(); };
 const config = () => {
   const model = localStorage.getItem('logrota.model');
   return {
@@ -28,8 +32,16 @@ const config = () => {
 
 const hasAccess = () => SERVIDOR ? !!config().codigo : !!config().key;
 
-// Link de convite do admin: o código chega depois do # e sai da barra de endereço na hora.
+// Links de convite: o código de acesso ou a tarefa chegam depois do # e saem da barra de endereço na hora.
 function takeInvite() {
+  const room = location.hash.match(/^#tarefa=([a-f0-9]{32})$/);
+  if (room) {
+    history.replaceState(null, '', location.pathname + location.search);
+    const known = tarefas.lista().find(t => t.sala === room[1]);
+    if (known) tarefas.abrir(known.id);
+    else { tarefas.criar('Tarefa compartilhada', room[1]); location.reload(); }
+    return false;
+  }
   const invite = location.hash.match(/^#codigo=([a-f0-9]{36})$/);
   if (!invite) return false;
   localStorage.setItem('logrota.codigo', invite[1]);
@@ -94,6 +106,9 @@ function fixExisting(d) {
 }
 
 const isPending = s => s.packages.some(p => p.status === 'pendente');
+// Numa tarefa compartilhada, o que outra pessoa pegou não entra na minha rota.
+const isMine = s => !s.com || s.com.id === eu().id;
+const toDeliver = s => isPending(s) && isMine(s);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 // ---------- grupos por rua ----------
@@ -215,13 +230,18 @@ function addPackage(data, duvida) {
 
 let toastTimer;
 function offerUndo(pkgs, message) {
-  const before = pkgs.map(p => [p, p.status, p.motivo]);
+  const before = pkgs.map(p => [p.id, p.status, p.motivo, p.por]);
   return () => {
     const toast = $('#toast');
     toast.hidden = false;
     toast.querySelector('span').textContent = message;
     toast.querySelector('button').onclick = () => {
-      for (const [p, st, motivo] of before) Object.assign(p, { status: st, motivo });
+      // Procura pelo id: a sincronização pode ter trocado o objeto do pacote nesse meio tempo.
+      const all = state.stops.flatMap(s => s.packages);
+      for (const [id, st, motivo, por] of before) {
+        const p = all.find(o => o.id === id);
+        if (p) Object.assign(p, { status: st, motivo, por });
+      }
       hideToast();
       save();
       render();
@@ -242,7 +262,8 @@ function deliver(pkgs) {
 }
 
 function setPackages(pkgs, newStatus, motivo = '') {
-  for (const p of pkgs) Object.assign(p, { status: newStatus, motivo });
+  const por = tarefas.atual().sala && newStatus !== 'pendente' ? eu().nome : '';
+  for (const p of pkgs) Object.assign(p, { status: newStatus, motivo, por });
   status('');
   save();
   render();
@@ -683,7 +704,27 @@ function pkgInfo(p) {
     codeTag(p),
     p.complemento && el('span', { className: 'detail', textContent: p.complemento }),
     p.recebedor && el('span', { className: 'receiver', textContent: `Se não estiver: entregar para ${p.recebedor}` }),
+    p.por && p.status !== 'pendente' && el('span', { className: 'by', textContent: `${p.status === 'entregue' ? 'Entregue' : 'Marcado'} por ${p.por}` }),
     p.anterior && p.status === 'pendente' && el('span', { className: 'previous', textContent: `Tentativa anterior: ${p.anterior}` }),
+  );
+}
+
+function ownerRow(stops) {
+  const owners = [...new Map(stops.filter(s => s.com).map(s => [s.com.id, s.com])).values()];
+  const mine = stops.every(s => s.com?.id === eu().id);
+  const others = owners.filter(o => o.id !== eu().id).map(o => o.nome || 'outra pessoa');
+  const set = com => {
+    if (com && others.length && !confirm(`Essa rua está com ${others.join(' e ')}. Pegar pra você?`)) return;
+    for (const s of stops) s.com = com;
+    clearRoute();
+    save();
+    render();
+  };
+  return el('div', { className: 'owner' },
+    el('span', { textContent: mine ? 'Você leva essa rua' : others.length ? `Com ${others.join(' e ')}` : 'Ninguém pegou essa rua ainda' }),
+    el('button', mine
+      ? { textContent: 'Soltar', onclick: () => set(null) }
+      : { textContent: 'Eu levo essa rua', onclick: () => set(eu()) }),
   );
 }
 
@@ -717,6 +758,7 @@ function renderGroups() {
     );
     details.dataset.group = g;
     if (state.closed && g !== '?') details.append(sidesToggle(g));
+    if (tarefas.atual().sala) details.append(ownerRow(stops));
     let unit = null;
     for (const s of stops) {
       if (divided && unitOf(s) !== unit) {
@@ -797,7 +839,8 @@ function renderDelivery() {
   const list = $('#queue');
   box.replaceChildren();
   list.replaceChildren();
-  const pending = state.stops.filter(isPending);
+  const pending = state.stops.filter(toDeliver);
+  const mineTotal = state.stops.filter(isMine);
 
   // Com a rota pronta, a tela é da entrega; mapa e ajustes ficam atrás de um botão.
   const focused = state.routed && pending.length > 0;
@@ -806,7 +849,9 @@ function renderDelivery() {
   $('#panel').hidden = focused && !panelOpen;
 
   if (!pending.length) {
-    box.append(el('p', { className: 'empty', textContent: state.stops.length
+    box.append(el('p', { className: 'empty', textContent: state.stops.some(isPending)
+      ? 'O que falta está com outra pessoa. Pra levar uma rua, abra ela na aba Organizar.'
+      : state.stops.length
       ? 'Todas as paradas foram finalizadas. Veja a aba Resumo.'
       : 'Nenhum pacote ainda. Comece pela aba Organizar.' }));
     return;
@@ -814,8 +859,8 @@ function renderDelivery() {
 
   const s = pending[0];
   const unit = unitOf(s);
-  const bag = state.stops.filter(o => unitOf(o) === unit);
-  const all = state.stops.flatMap(o => o.packages);
+  const bag = mineTotal.filter(o => unitOf(o) === unit);
+  const all = mineTotal.flatMap(o => o.packages);
   const done = all.filter(p => p.status !== 'pendente').length;
   const min = state.unitMin?.[unit];
   const bar = el('i');
@@ -832,7 +877,7 @@ function renderDelivery() {
   ));
   const open = s.packages.filter(p => p.status === 'pendente');
   const card = el('div', { className: 'card' },
-    el('small', { textContent: `Próxima parada · ${state.stops.length - pending.length + 1} de ${state.stops.length} · sacola ${unit}` }),
+    el('small', { textContent: `Próxima parada · ${mineTotal.length - pending.length + 1} de ${mineTotal.length} · sacola ${unit}` }),
     el('h2', { textContent: title(s.addr) }),
     el('p', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
     callBox(s),
@@ -977,7 +1022,7 @@ function renderReport() {
     if (await copyText(text)) copy.textContent = 'Resumo copiado';
     else status('Não consegui copiar neste navegador.', 'bad');
   };
-  box.append(copy, el('button', { className: 'link', textContent: 'Encerrar o dia e apagar todos os pacotes', onclick: clearAll }));
+  box.append(copy, el('button', { className: 'link', textContent: tarefas.atual().sala ? 'Sair dessa tarefa compartilhada' : 'Encerrar o dia e apagar todos os pacotes', onclick: clearAll }));
 }
 
 async function copyText(text) {
@@ -1116,7 +1161,7 @@ async function generateRoute() {
     status('Aguardando localizar os endereços...');
     await geoQueue;
     if (!state.start) return status('Defina o ponto de partida primeiro (localização ou marcar no mapa).');
-    const open = state.stops.filter(isPending);
+    const open = state.stops.filter(toDeliver);
     // Pré-ordena por sacola e número: quando várias casas caem no mesmo ponto do mapa, saem em ordem de numeração.
     const ok = open.filter(s => s.lat != null).sort((x, y) => byUnit(x, y) || byNumber(x, y));
     const lost = open.filter(s => s.lat == null);
@@ -1124,7 +1169,10 @@ async function generateRoute() {
 
     status('Calculando a melhor ordem...');
     const r = await bestRoute(state.start, ok, unitOf, state.mode);
-    state.stops = [...state.stops.filter(s => !isPending(s)), ...r.ordered, ...lost];
+    // Refiltra o estado de agora: a sincronização pode ter trazido paradas enquanto a rota era calculada.
+    const ordered = r.ordered.filter(s => state.stops.includes(s));
+    const placed = new Set([...ordered, ...lost]);
+    state.stops = [...state.stops.filter(s => !placed.has(s)), ...ordered, ...lost.filter(s => state.stops.includes(s))];
     clearRoute();
     state.unitMin = r.unitMin;
     state.line = r.line;
@@ -1145,6 +1193,14 @@ async function generateRoute() {
 }
 
 async function clearAll() {
+  // Numa tarefa compartilhada, apagar aqui apagaria pra todo mundo: a pessoa só sai dela.
+  if (tarefas.atual().sala) {
+    if (!confirm('Sair dessa tarefa? Ela some deste celular e continua com as outras pessoas.')) return;
+    await queue.clear();
+    syncSoon = () => {};
+    tarefas.apagar(tarefas.atual().id);
+    return location.reload();
+  }
   const left = state.stops.flatMap(s => s.packages).filter(p => p.status === 'pendente').length;
   const photos = (await queue.list().catch(() => [])).length;
   const warn = [
@@ -1189,6 +1245,127 @@ $('#dlg-config').addEventListener('close', () => {
   // Com chave nova, as fotos que esperavam por ela podem ser lidas.
   if (hasAccess()) retryQueue(false);
 });
+
+// ---------- tarefas ----------
+
+function renderTaskbar() {
+  const t = tarefas.atual();
+  $('#btn-tarefas b').textContent = t.nome;
+  $('#btn-equipe').hidden = !SERVIDOR;
+  $('#btn-equipe').textContent = t.sala ? 'Em equipe' : 'Trabalhar junto';
+}
+
+function renderTasks() {
+  $('#task-list').replaceChildren(...tarefas.lista().map(t => {
+    const { total, faltam } = tarefas.andamento(t.id);
+    const info = [t.sala && 'em equipe', total ? `${faltam} de ${plural(total, 'pacote', 'pacotes')} pra entregar` : 'sem pacotes'].filter(Boolean).join(' · ');
+    const current = t.id === tarefas.atual().id;
+    return el('div', { className: `task ${current ? 'on' : ''}` },
+      el('button', { type: 'button', className: 'open', onclick: () => current ? $('#dlg-tarefas').close() : tarefas.abrir(t.id) },
+        t.nome, el('small', { textContent: info })),
+      current && el('button', { type: 'button', textContent: 'Renomear', onclick: () => {
+        const nome = prompt('Nome da tarefa', t.nome)?.trim();
+        if (!nome) return;
+        tarefas.mudar({ nome: nome.slice(0, 60) });
+        renderTasks();
+        renderTaskbar();
+      } }),
+      !current && el('button', { type: 'button', className: 'no', textContent: 'Apagar', onclick: () => {
+        const aviso = t.sala ? 'Ela some deste celular e continua com as outras pessoas.' : faltam ? `Ainda tem ${plural(faltam, 'pacote', 'pacotes')} pra entregar nela.` : 'Os pacotes dela serão apagados.';
+        if (!confirm(`Apagar "${t.nome}"? ${aviso}`)) return;
+        tarefas.apagar(t.id);
+        renderTasks();
+      } }),
+    );
+  }));
+}
+
+$('#btn-tarefas').onclick = () => {
+  renderTasks();
+  $('#task-new').value = '';
+  $('#dlg-tarefas').returnValue = '';
+  $('#dlg-tarefas').showModal();
+};
+$('#dlg-tarefas').addEventListener('close', () => {
+  if ($('#dlg-tarefas').returnValue !== 'novo') return;
+  const nome = $('#task-new').value.trim();
+  if (!nome) return;
+  tarefas.criar(nome);
+  location.reload();
+});
+
+// ---------- trabalhar junto ----------
+
+const roomLink = () => `${location.origin}${location.pathname}#tarefa=${tarefas.atual().sala}`;
+function renderTeam(msg = '') {
+  const sala = tarefas.atual().sala;
+  $('#team-link-box').hidden = !sala;
+  if (sala) $('#team-link').value = roomLink();
+  $('#team-go').textContent = sala ? 'Copiar link' : 'Criar link';
+  $('#team-msg').hidden = !msg;
+  $('#team-msg').textContent = msg;
+}
+$('#btn-equipe').onclick = () => {
+  $('#team-name').value = eu().nome;
+  renderTeam();
+  $('#dlg-equipe').showModal();
+};
+$('#dlg-equipe').addEventListener('close', () => {
+  localStorage.setItem('logrota.nome', $('#team-name').value.trim().slice(0, 60));
+});
+$('#team-go').onclick = async () => {
+  const nome = $('#team-name').value.trim();
+  if (!nome) return renderTeam('Escreva o seu nome, é o que os outros vão ver.');
+  localStorage.setItem('logrota.nome', nome.slice(0, 60));
+  if (tarefas.atual().sala) return renderTeam(await copyText(roomLink()) ? 'Link copiado. Mande pra quem vai trabalhar com você.' : 'Não consegui copiar sozinho. Segure no link pra copiar.');
+  if (!hasAccess()) return renderTeam('Primeiro você precisa do seu acesso ao Rotaxé.');
+  $('#team-go').disabled = true;
+  try {
+    tarefas.mudar({ sala: await criarSala(tarefas.atual().nome) });
+    renderTaskbar();
+    render();
+    runSync();
+    renderTeam('Pronto. Copie o link e mande pra quem vai trabalhar com você.');
+  } catch (e) {
+    renderTeam(e instanceof TypeError ? 'Sem internet. Tente de novo com sinal.' : e.message);
+  } finally {
+    $('#team-go').disabled = false;
+  }
+};
+
+let syncing = false, syncAgain = false, syncTimer, syncError = '';
+async function runSync() {
+  const sala = tarefas.atual().sala;
+  if (!sala || !SERVIDOR || !hasAccess() || !navigator.onLine) return;
+  if (syncing) { syncAgain = true; return; }
+  // Com uma janela aberta, espera: a pessoa pode estar editando um pacote.
+  if (document.querySelector('dialog[open]:not(#dlg-equipe)')) return;
+  syncing = true;
+  const before = JSON.stringify(state.sync);
+  try {
+    const { mudou, nome } = await sincronizar(sala, state);
+    if (nome && tarefas.atual().nome === 'Tarefa compartilhada') { tarefas.mudar({ nome }); renderTaskbar(); }
+    if (mudou || JSON.stringify(state.sync) !== before) persist();
+    if (mudou) { render(); fit(); }
+    if (syncError) { syncError = ''; status(''); }
+  } catch (e) {
+    // Falha de sinal não incomoda: tenta de novo sozinho. Acesso cancelado ou tarefa apagada, avisa.
+    if ([401, 404].includes(e.status) && e.message !== syncError) status(`Essa tarefa não está sincronizando: ${syncError = e.message}.`, 'bad');
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; syncSoon(); }
+  }
+}
+syncSoon = () => {
+  if (!tarefas.atual().sala) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(runSync, 800);
+};
+setInterval(() => document.visibilityState === 'visible' && runSync(), 15000);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && runSync());
+window.addEventListener('online', runSync);
+renderTaskbar();
+runSync();
 
 // Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.
 for (const s of state.stops) {

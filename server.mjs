@@ -15,6 +15,8 @@ const files = {
   '/js/trechos.js': ['js/trechos.js', 'text/javascript'],
   '/js/planob.js': ['js/planob.js', 'text/javascript'],
   '/js/prompt.js': ['js/prompt.js', 'text/javascript'],
+  '/js/tarefas.js': ['js/tarefas.js', 'text/javascript'],
+  '/js/equipe.js': ['js/equipe.js', 'text/javascript'],
   '/js/config.js': ['js/config.js', 'text/javascript'],
   '/js/admin.js': ['js/admin.js', 'text/javascript'],
   '/admin.html': ['admin.html', 'text/html'],

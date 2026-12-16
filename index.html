@@ -16,6 +16,11 @@
     <button id="btn-config" class="ghost">Config</button>
   </header>
 
+  <div class="taskbar">
+    <button id="btn-tarefas" class="task-name"><small>Tarefa</small><b></b></button>
+    <button id="btn-equipe" hidden></button>
+  </div>
+
   <nav id="tabs">
     <button data-tab="organizar" class="on">1. Organizar</button>
     <button data-tab="entregar">2. Entregar</button>
@@ -85,6 +90,41 @@
     <span></span>
     <button>Desfazer</button>
   </div>
+
+  <dialog id="dlg-tarefas">
+    <form method="dialog">
+      <button value="novo" hidden></button>
+      <h2>Tarefas</h2>
+      <p class="hint">Cada tarefa tem os pacotes, as sacolas e a rota dela.</p>
+      <div id="task-list" class="task-list"></div>
+      <label>Começar uma nova
+        <input id="task-new" placeholder="ex.: Cajazeiras de manhã" maxlength="60" autocomplete="off">
+      </label>
+      <div class="row">
+        <button value="cancel">Fechar</button>
+        <button value="novo" class="primary">Criar tarefa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-equipe">
+    <form method="dialog">
+      <button value="ok" hidden></button>
+      <h2>Trabalhar junto</h2>
+      <p class="hint">Quem abrir o link vê os pacotes dessa tarefa, escolhe as ruas que vai levar e marca o que entregou. A pessoa também precisa ter o acesso dela ao Rotaxé.</p>
+      <label>Seu nome
+        <input id="team-name" maxlength="60" placeholder="ex.: João" autocomplete="off">
+      </label>
+      <label id="team-link-box" hidden>Link dessa tarefa
+        <input id="team-link" readonly>
+      </label>
+      <p id="team-msg" class="edit-note" hidden></p>
+      <div class="row">
+        <button value="cancel">Fechar</button>
+        <button type="button" id="team-go" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="dlg-config">
     <form method="dialog">

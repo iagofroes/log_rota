@@ -4,6 +4,28 @@ import { DurableObject } from 'cloudflare:workers';
 import { geminiBody } from '../js/prompt.js';
 
 const MAX_IMAGEM = 6 * 1024 * 1024;
+const MAX_PACOTES = 3000;
+const DIAS_TAREFA = 7;
+
+const aleatorio = n => [...crypto.getRandomValues(new Uint8Array(n))].map(x => x.toString(16).padStart(2, '0')).join('');
+const letra = i => (i >= 26 ? letra(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
+
+// Só entram no banco os campos conhecidos, com tamanho limitado.
+function limpar(d) {
+  const s = (v, max = 300) => String(v ?? '').slice(0, max);
+  const n = v => Number.isFinite(v) ? v : null;
+  const a = d?.addr ?? {};
+  return {
+    addr: { rua: s(a.rua), numero: s(a.numero, 30), bairro: s(a.bairro), cidade: s(a.cidade), uf: s(a.uf, 10), cep: s(a.cep, 12) },
+    lat: n(d?.lat), lon: n(d?.lon), precision: s(d?.precision, 20), duvida: !!d?.duvida,
+    trecho: d?.trecho == null ? null : s(d.trecho, 10),
+    com: d?.com ? { id: s(d.com.id, 40), nome: s(d.com.nome, 60) } : null,
+    nome: s(d?.nome), complemento: s(d?.complemento, 500), recebedor: s(d?.recebedor),
+    rastreio: s(d?.rastreio, 60), outros: (Array.isArray(d?.outros) ? d.outros : []).slice(0, 10).map(x => s(x, 60)),
+    status: ['pendente', 'entregue', 'nao'].includes(d?.status) ? d.status : 'pendente',
+    motivo: s(d?.motivo), anterior: s(d?.anterior), por: s(d?.por, 60),
+  };
+}
 
 const hash = async texto => {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(texto));
@@ -23,7 +45,58 @@ export class Dados extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(`CREATE TABLE IF NOT EXISTS codigos (id INTEGER PRIMARY KEY, nome TEXT, hash TEXT UNIQUE, limite INTEGER);
-      CREATE TABLE IF NOT EXISTS uso (dia TEXT, id INTEGER, n INTEGER, PRIMARY KEY (dia, id));`);
+      CREATE TABLE IF NOT EXISTS uso (dia TEXT, id INTEGER, n INTEGER, PRIMARY KEY (dia, id));
+      CREATE TABLE IF NOT EXISTS tarefas (id TEXT PRIMARY KEY, nome TEXT, rev INTEGER, visto INTEGER);
+      CREATE TABLE IF NOT EXISTS pacotes (tarefa TEXT, id TEXT, dados TEXT, apagado INTEGER, PRIMARY KEY (tarefa, id));
+      CREATE TABLE IF NOT EXISTS ruas (tarefa TEXT, chave TEXT, letra TEXT, PRIMARY KEY (tarefa, chave));`);
+  }
+  conhece(h) {
+    return this.sql.exec('SELECT 1 FROM codigos WHERE hash = ?', h).toArray().length > 0;
+  }
+  // Tarefas paradas há mais de DIAS_TAREFA são apagadas: têm nome e endereço de clientes.
+  faxina() {
+    const corte = Date.now() - DIAS_TAREFA * 864e5;
+    for (const { id } of this.sql.exec('SELECT id FROM tarefas WHERE visto < ?', corte).toArray()) {
+      for (const tabela of ['pacotes', 'ruas']) this.sql.exec(`DELETE FROM ${tabela} WHERE tarefa = ?`, id);
+      this.sql.exec('DELETE FROM tarefas WHERE id = ?', id);
+    }
+  }
+  novaTarefa(id, nome) {
+    this.faxina();
+    this.sql.exec('INSERT INTO tarefas VALUES (?, ?, 0, ?)', id, nome, Date.now());
+  }
+  sincronizar(id, rev, mudancas, ruas) {
+    this.faxina();
+    const t = this.sql.exec('SELECT nome, rev, visto FROM tarefas WHERE id = ?', id).toArray()[0];
+    if (!t) return null;
+    let novo = t.rev;
+    let total = this.sql.exec('SELECT COUNT(*) AS n FROM pacotes WHERE tarefa = ?', id).one().n;
+    for (const m of mudancas) {
+      const pid = String(m?.id ?? '').slice(0, 40);
+      if (!pid) continue;
+      const antigo = this.sql.exec('SELECT apagado FROM pacotes WHERE tarefa = ? AND id = ?', id, pid).toArray()[0];
+      if (antigo?.apagado || (!antigo && (m.apagado || total >= MAX_PACOTES))) continue;
+      if (!antigo) total++;
+      this.sql.exec('INSERT INTO pacotes VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO UPDATE SET dados = ?3, apagado = ?4',
+        id, pid, m.apagado ? '' : JSON.stringify(limpar(m.dados)), m.apagado ? 1 : 0);
+      novo++;
+    }
+    const letras = Object.fromEntries(this.sql.exec('SELECT chave, letra FROM ruas WHERE tarefa = ? ORDER BY rowid', id).toArray().map(r => [r.chave, r.letra]));
+    for (const [chave, pedida] of Object.entries(ruas).slice(0, 500)) {
+      if (letras[chave] || chave.length > 300) continue;
+      const usadas = new Set(Object.values(letras));
+      let l = /^[A-Z]{1,3}$/.test(pedida) && !usadas.has(pedida) ? pedida : null;
+      for (let i = 0; !l; i++) if (!usadas.has(letra(i))) l = letra(i);
+      this.sql.exec('INSERT INTO ruas VALUES (?, ?, ?)', id, chave, l);
+      letras[chave] = l;
+      novo++;
+    }
+    // Só grava o "visto" de hora em hora, para a consulta periódica não virar escrita.
+    if (novo !== t.rev || Date.now() - t.visto > 36e5) this.sql.exec('UPDATE tarefas SET rev = ?, visto = ? WHERE id = ?', novo, Date.now(), id);
+    if (rev === novo) return { igual: true, rev: novo, nome: t.nome, ruas: letras };
+    const pacotes = this.sql.exec('SELECT id, dados, apagado FROM pacotes WHERE tarefa = ?', id).toArray()
+      .map(p => p.apagado ? { id: p.id, apagado: true } : { id: p.id, dados: JSON.parse(p.dados) });
+    return { rev: novo, nome: t.nome, ruas: letras, pacotes };
   }
   // Confere o código e já reserva uma leitura do dia.
   usar(h, dia, geral) {
@@ -102,6 +175,28 @@ export default {
       const text = out?.candidates?.[0]?.content?.parts?.find(p => p.text)?.text;
       if (!text) return erro(502, 'a IA não devolveu resposta');
       return json({ candidates: [{ content: { parts: [{ text }] } }] });
+    }
+
+    // Tarefas compartilhadas: precisa de um código de acesso válido e do id da tarefa, que só está no link.
+    const tarefa = pathname.match(/^\/v1\/tarefas(?:\/([a-f0-9]{32}))?$/);
+    if (tarefa && req.method === 'POST') {
+      const codigo = req.headers.get('X-Codigo');
+      if (!codigo) return erro(401, 'falta o código de acesso');
+      if (!(await dados.conhece(await hash(codigo)))) return erro(401, 'código de acesso inválido');
+      const texto = await req.text();
+      if (texto.length > 4 * 1024 * 1024) return erro(413, 'tarefa grande demais');
+      let corpo = null;
+      try { corpo = JSON.parse(texto); } catch {}
+      if (!corpo || typeof corpo !== 'object') return erro(400, 'pedido inválido');
+      if (!tarefa[1]) {
+        const id = aleatorio(16);
+        await dados.novaTarefa(id, String(corpo.nome ?? '').trim().slice(0, 60) || 'Tarefa');
+        return json({ id });
+      }
+      const mudancas = Array.isArray(corpo.mudancas) ? corpo.mudancas.slice(0, MAX_PACOTES) : [];
+      const ruas = corpo.ruas && typeof corpo.ruas === 'object' ? corpo.ruas : {};
+      const r = await dados.sincronizar(tarefa[1], corpo.rev, mudancas, ruas);
+      return r ? json(r) : erro(404, 'essa tarefa não existe mais');
     }
 
     if (pathname.startsWith('/admin/')) {
