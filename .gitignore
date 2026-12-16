@@ -1,0 +1,12 @@
+# segredos e arquivos locais: nunca vão para o GitHub
+.dev.vars
+.env
+.env.*
+.wrangler/
+node_modules/
+publicar/
+
+# documentação interna, só local
+CLAUDE.md
+DOCUMENTACAO.md
+servidor/LEIA-ME.md
