@@ -124,6 +124,11 @@ button:disabled { opacity: .5; cursor: default; }
 .info { min-width: 0; overflow-wrap: anywhere; }
 .pkg { align-items: flex-start !important; padding-top: 8px; border-top: 1px solid #f0f1f3; }
 
+.previous { font-size: 13px; color: #7a5b00; background: #fff3cd; border-radius: 6px; padding: 3px 7px; }
+.result.pick { align-items: flex-start; cursor: pointer; }
+.result.pick input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: #d7263d; flex: none; }
+#report .hint { margin: 0; }
+
 .pin { border-radius: 50%; background: #d7263d; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px #0006; display: grid !important; place-items: center; font: 700 12px system-ui; }
 .pin.approx { background: #c98a00; }
 .pin.done { background: #888; }

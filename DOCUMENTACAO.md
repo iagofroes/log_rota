@@ -54,7 +54,7 @@ O app tem três abas, na ordem do dia.
 **3. Resumo**
 
 1. Veja quantos foram entregues, quantos não foram (e por quê) e quantos faltam
-2. **Tentar de novo** ou **Desfazer** devolve o pacote para a fila
+2. Para uma segunda tentativa, marque os não entregues que quer levar de volta e toque em **Reorganizar e entregar de novo**. O app pega a localização, refaz a rota e abre a aba Entregar. "Cliente recusou" e "Área de risco" vêm desmarcados. O motivo anterior aparece junto do pacote. **Desfazer** devolve um entregue para a fila
 3. **Copiar resumo para o WhatsApp** copia os totais e a lista dos não entregues
 4. **Encerrar o dia** apaga os pacotes e os grupos, para começar a rota seguinte
 
@@ -173,6 +173,7 @@ Cada nova alteração entra como uma linha no topo desta tabela.
 
 | Data | Edição | Como foi verificado |
 | --- | --- | --- |
+| 16/12/2026 | Segunda tentativa: escolher os não entregues no Resumo e **Reorganizar e entregar de novo**, com rota refeita a partir do GPS e o motivo anterior visível | Teste no Edge headless com GPS simulado, com e sem permissão; testes anteriores repetidos |
 | 16/12/2026 | Botão **Abrir a rota no Maps**, com as paradas pendentes da sacola em ordem, dividido em partes de 10 | Teste no Edge headless conferindo os links gerados; testes anteriores repetidos. Não testado no app do Google Maps em um celular |
 | 16/12/2026 | Rótulo "Código do pacote" em todos os lugares onde o código aparece | Teste no Edge headless e conferência da tela; testes anteriores repetidos |
 | 16/12/2026 | Correção: etiquetas do Mercado Livre pegavam o número de "Envio" no lugar do código da J&T; pacote exibido em linhas (nome, código, complemento, quem pode receber); correção: Enter na Config e em Editar descartava o que foi digitado | Teste no Edge headless reproduzindo os dois pacotes do Matadouro 165, com **resposta do Gemini simulada**; testes anteriores repetidos |

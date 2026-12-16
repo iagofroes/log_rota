@@ -479,6 +479,7 @@ function pkgInfo(p) {
     codeTag(p),
     p.complemento && el('span', { className: 'detail', textContent: p.complemento }),
     p.recebedor && el('span', { className: 'receiver', textContent: `Se não estiver: entregar para ${p.recebedor}` }),
+    p.anterior && p.status === 'pendente' && el('span', { className: 'previous', textContent: `Tentativa anterior: ${p.anterior}` }),
   );
 }
 
@@ -664,6 +665,60 @@ function renderDelivery() {
   }
 }
 
+// Não entregues escolhidos para uma nova tentativa. O que não foi tocado segue o padrão do motivo.
+const retryChoice = new Map();
+const wantsRetry = p => retryChoice.get(p.id) ?? !['Cliente recusou', 'Área de risco'].includes(p.motivo);
+
+function backToQueue(pkgs) {
+  for (const p of pkgs) {
+    if (p.status === 'nao') p.anterior = p.motivo;
+    retryChoice.delete(p.id);
+  }
+  clearRoute();
+  setPackages(pkgs, 'pendente');
+}
+
+function retrySection(items) {
+  if (!items.length) return null;
+  const box = el('div', {}, el('h2', { textContent: 'Não entregues' }),
+    el('p', { className: 'hint', textContent: 'Marque os que você quer tentar entregar de novo.' }));
+  const go = el('button', { className: 'wide primary' });
+  const update = () => {
+    const n = items.filter(({ p }) => wantsRetry(p)).length;
+    go.disabled = !n;
+    go.textContent = n ? `Reorganizar e entregar de novo (${n})` : 'Marque ao menos um pacote';
+  };
+  for (const { s, p } of items) {
+    const check = el('input', { type: 'checkbox', checked: wantsRetry(p) });
+    check.onchange = () => { retryChoice.set(p.id, check.checked); update(); };
+    box.append(el('label', { className: 'result pick' }, check,
+      el('div', {},
+        el('b', { textContent: title(s.addr) }),
+        el('small', { textContent: p.motivo }),
+        pkgInfo(p),
+      )));
+  }
+  go.onclick = () => {
+    backToQueue(items.map(x => x.p).filter(wantsRetry));
+    showTab('entregar');
+    restartRoute();
+  };
+  update();
+  box.append(go);
+  return box;
+}
+
+// Nova tentativa começa de onde a pessoa está agora. Sem GPS, usa o último ponto de partida.
+function restartRoute() {
+  if (!navigator.geolocation || !isSecureContext) return generateRoute();
+  status('Pegando sua localização...');
+  navigator.geolocation.getCurrentPosition(
+    p => { setStart(p.coords.latitude, p.coords.longitude); generateRoute(); },
+    () => generateRoute(),
+    { enableHighAccuracy: true, timeout: 10000 },
+  );
+}
+
 function renderReport() {
   const box = $('#report');
   box.replaceChildren();
@@ -688,11 +743,12 @@ function renderReport() {
           p.motivo && el('small', { textContent: p.motivo }),
           pkgInfo(p),
         ),
-        el('button', { textContent: action, onclick: () => setPackages([p], 'pendente') }),
+        el('button', { textContent: action, onclick: () => backToQueue([p]) }),
       ));
     }
   };
-  section('Não entregues', no, 'Tentar de novo');
+  const retry = retrySection(no);
+  if (retry) box.append(retry);
   section('Entregues', ok, 'Desfazer');
 
   const copy = el('button', { className: 'wide', textContent: 'Copiar resumo para o WhatsApp' });
@@ -793,8 +849,11 @@ $('#btn-pick').onclick = () => {
   status('Toque no mapa onde a rota começa.');
 };
 
-$('#btn-route').onclick = async () => {
+$('#btn-route').onclick = generateRoute;
+
+async function generateRoute() {
   const btn = $('#btn-route');
+  if (btn.disabled) return;
   btn.disabled = true;
   try {
     status('Aguardando localizar os endereços...');
@@ -823,7 +882,7 @@ $('#btn-route').onclick = async () => {
   } finally {
     btn.disabled = false;
   }
-};
+}
 
 function clearAll() {
   if (!confirm('Apagar todos os pacotes e o resumo do dia?')) return;
