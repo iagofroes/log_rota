@@ -213,6 +213,13 @@ dialog label.btn.scan { display: block; color: var(--azul); border-color: var(--
 .owner button { padding: 7px 10px; font-size: 13px; }
 .by { font-size: 12px; color: var(--cinza); }
 
+/* 16px: abaixo disso o iPhone dá zoom na página ao tocar num campo */
+input:not([type=checkbox]), select, textarea, .admin input, .admin textarea, dialog input, .move select { font-size: 16px; }
+body:has(dialog[open]) { overflow: hidden; }
+dialog { overscroll-behavior: contain; }
+/* Cancelar e Salvar sempre à vista, mesmo com o formulário rolando */
+#dlg-edit .row { position: sticky; bottom: -16px; margin: 16px -16px -16px; padding: 12px 16px 16px; background: var(--branco); border-top: 1px solid var(--linha); }
+
 /* painel de admin */
 .admin main { padding-bottom: 40px; }
 .admin section { margin-top: 16px; padding: 14px; background: var(--branco); border: 1px solid var(--linha); border-radius: var(--raio); }

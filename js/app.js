@@ -259,6 +259,10 @@ function deliver(pkgs) {
   const show = offerUndo(pkgs, pkgs.length > 1 ? `${pkgs.length} pacotes entregues` : 'Entregue');
   setPackages(pkgs, 'entregue');
   show();
+  // Os botões da casa seguinte nascem no mesmo lugar: sem a pausa, um toque duplo marcaria ela também.
+  const buttons = [...document.querySelectorAll('#current .ok, #current .no')];
+  for (const b of buttons) b.disabled = true;
+  setTimeout(() => buttons.forEach(b => { b.disabled = false; }), 700);
 }
 
 function setPackages(pkgs, newStatus, motivo = '') {
@@ -457,6 +461,7 @@ function editDialog(values, { photo, note } = {}) {
   $('#edit-note').hidden = !note;
   $('#edit-note').textContent = note || '';
   for (const [k, v] of Object.entries(values)) if (form.elements[k]) form.elements[k].value = v ?? '';
+  editBefore = editValues();
   dlg.returnValue = '';
   dlg.showModal();
   return new Promise(resolve => dlg.addEventListener('close', () => {
@@ -1072,6 +1077,35 @@ $('#btn-panel').onclick = () => {
 };
 
 const editForm = $('#dlg-edit form');
+editForm.addEventListener('submit', e => {
+  if (e.submitter?.value !== 'ok') return;
+  if (editForm.elements.rua.value.trim() || editForm.elements.cep.value.trim()) return;
+  // Sem rua nem CEP não há pacote: a janela fica aberta, para não perder o que já foi digitado.
+  e.preventDefault();
+  const note = $('#edit-note');
+  note.hidden = false;
+  note.textContent = 'Preencha pelo menos a rua ou o CEP para salvar.';
+  note.scrollIntoView({ block: 'nearest' });
+  editForm.elements.cep.focus();
+});
+
+// Tocar fora de uma janela fecha ela. O toque precisa começar e terminar fora, para não fechar ao selecionar texto.
+let editBefore = '';
+const editValues = () => JSON.stringify([...new FormData(editForm)].filter(([, v]) => typeof v === 'string'));
+for (const dlg of document.querySelectorAll('dialog')) {
+  const outside = e => {
+    const r = dlg.getBoundingClientRect();
+    return e.target === dlg && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom);
+  };
+  let startedOutside = false;
+  dlg.addEventListener('pointerdown', e => { startedOutside = outside(e); });
+  dlg.addEventListener('click', e => {
+    if (!startedOutside || !outside(e)) return;
+    startedOutside = false;
+    if (dlg.id === 'dlg-edit' && editValues() !== editBefore && !confirm('Sair sem salvar o que você escreveu?')) return;
+    dlg.close('cancel');
+  });
+}
 editForm.elements.cep.oninput = async e => {
   const cep = e.target.value.replace(/\D/g, '');
   if (cep.length !== 8) return;
