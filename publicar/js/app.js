@@ -1,0 +1,870 @@
+import { readLabel } from './extract.js';
+import { geocode } from './geo.js';
+import { bestRoute, MODES } from './route.js';
+import { divide, place, describe } from './trechos.js';
+
+const $ = sel => document.querySelector(sel);
+const STORE = 'logrota.v1';
+const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
+// stops: [{ id, addr, lat, lon, precision, duvida, packages: [{ id, nome, complemento, rastreio, status, motivo }] }]
+//   status do pacote: 'pendente' | 'entregue' | 'nao'
+// groups: { [chave da rua]: letra }. A letra não muda depois de dada, porque os pacotes já foram separados por ela.
+// closed: a leitura terminou e as ruas longas foram divididas em trechos (stop.trecho). sides: ruas feitas um lado por vez.
+let state = { stops: [], start: null, groups: {}, closed: false, max: 20, mode: 'pe', sides: {}, unitMin: {} };
+try { state = { ...state, ...JSON.parse(localStorage.getItem(STORE) || '{}') }; } catch {}
+const save = () => localStorage.setItem(STORE, JSON.stringify(state));
+const config = () => {
+  const model = localStorage.getItem('logrota.model');
+  return {
+    key: localStorage.getItem('logrota.key') || '',
+    // 'gemini-flash-latest' era o padrão antigo, gravado ao salvar a Config.
+    model: !model || model === 'gemini-flash-latest' ? DEFAULT_MODEL : model,
+  };
+};
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const plain = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const norm = s => plain(s).replace(/[^a-z0-9]/g, '');
+const addrKey = a => a.rua && a.numero ? [a.rua, a.numero, (a.cep || a.bairro)].map(norm).join('|') : null;
+const addrOf = d => ({
+  rua: d.rua || '', numero: d.numero || '', bairro: d.bairro || '',
+  cidade: d.cidade || '', uf: d.uf || '', cep: (d.cep || '').replace(/\D/g, ''),
+});
+const cleanCode = c => String(c ?? '').replace(/[^a-zA-Z0-9]/g, '');
+const isJT = c => /^(888|999)\d{12}$/.test(c);
+
+// A etiqueta pode ter vários códigos de barras (o Mercado Livre tem o "Envio" e o da J&T). Vale o da J&T.
+function codesOf(d) {
+  const main = cleanCode(d.rastreio);
+  if (!d.codigos) return { rastreio: main, outros: d.outros ?? [] };
+  const all = [...new Set([main, ...d.codigos.map(cleanCode)])].filter(c => c && c.length < 30);
+  const rastreio = all.find(isJT) ?? (all.includes(main) ? main : all[0] ?? '');
+  return { rastreio, outros: all.filter(c => c !== rastreio) };
+}
+
+// Tira o código interno do nome e separa do complemento quem está autorizado a receber.
+function tidy(p) {
+  p.nome = (p.nome || '').replace(/\s*\([^)]*\d[^)]*\)/g, '').trim();
+  p.complemento ||= '';
+  p.recebedor ||= '';
+  const m = p.complemento.match(/(?:refer[eê]ncia:?\s*)?(?:na minha aus[eê]ncia,?\s*)?autorizo\s+a?\s*entrega.*?\bpara\s+(.+)$/i);
+  if (m) {
+    p.recebedor ||= m[1].trim();
+    p.complemento = p.complemento.slice(0, m.index).replace(/[\s,.;-]+$/, '');
+  }
+  return p;
+}
+
+const pkgOf = d => tidy({
+  id: uid(), nome: d.nome, complemento: d.complemento, recebedor: d.recebedor, ...codesOf(d),
+  status: d.status || 'pendente', motivo: d.motivo || '',
+});
+
+// Foto de um pacote que já está na lista, mas com o código errado: corrige em vez de duplicar.
+function fixExisting(d) {
+  const read = pkgOf(d);
+  if (!isJT(read.rastreio)) return null;
+  for (const s of state.stops) {
+    const p = s.packages.find(o => o.rastreio && !isJT(o.rastreio) && read.outros.includes(o.rastreio));
+    if (p) {
+      Object.assign(p, { rastreio: read.rastreio, outros: read.outros, nome: read.nome || p.nome, complemento: read.complemento, recebedor: read.recebedor });
+      save();
+      render();
+      return s;
+    }
+  }
+  return null;
+}
+
+const isPending = s => s.packages.some(p => p.status === 'pendente');
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+// ---------- grupos por rua ----------
+
+const ABREV = { r: 'rua', av: 'avenida', estr: 'estrada', est: 'estrada', tv: 'travessa', trav: 'travessa', al: 'alameda', pc: 'praca', lad: 'ladeira' };
+function streetKey(a) {
+  if (!a.rua) return null;
+  const words = plain(a.rua).split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.length > 1 && ABREV[words[0]]) words[0] = ABREV[words[0]];
+  return words.join('') + '|' + norm(a.bairro);
+}
+
+function letterFor(i) {
+  return (i >= 26 ? letterFor(Math.floor(i / 26) - 1) : '') + String.fromCharCode(65 + i % 26);
+}
+
+function groupOf(stop) {
+  const key = streetKey(stop.addr);
+  if (!key) return '?';
+  state.groups[key] ??= letterFor(Object.keys(state.groups).length);
+  return state.groups[key];
+}
+
+// Nome da sacola: a letra da rua, mais o número do trecho se a rua foi dividida. Ex.: "B" ou "B2".
+const unitOf = s => groupOf(s) + (s.trecho ?? '');
+const byUnit = (a, b) => unitOf(a).replace('?', '999').localeCompare(unitOf(b).replace('?', '999'), 'pt', { numeric: true });
+const byNumber = (a, b) => (parseInt(a.addr.numero) || 0) - (parseInt(b.addr.numero) || 0);
+
+function divideGroup(g) {
+  divide(state.stops.filter(s => groupOf(s) === g && isPending(s)), state.max, state.sides[g]);
+}
+
+function signal(stop) {
+  const read = stop.packages[stop.packages.length - 1];
+  const g = unitOf(stop);
+  const count = state.stops.filter(s => unitOf(s) === g).reduce((n, s) => n + s.packages.length, 0);
+  const box = $('#signal');
+  box.hidden = false;
+  box.replaceChildren(
+    el('div', { className: 'letter', textContent: g }),
+    el('div', {},
+      el('small', { textContent: 'Pacote lido: ' + title(stop.addr) }),
+      el('strong', { textContent: g === '?' ? 'Separe para conferir o endereço' : `Coloque no grupo ${g}` }),
+      codeTag(read),
+      el('small', { textContent: `${plural(count, 'pacote', 'pacotes')} nesse grupo` }),
+      stop.duvida && el('small', { className: 'alert', textContent: 'Etiqueta difícil de ler, confira o endereço' }),
+    ),
+  );
+}
+
+// ---------- estado ----------
+
+function status(msg) {
+  $('#status').hidden = !msg;
+  $('#status').textContent = msg || '';
+}
+
+// Geocodificações em série, para respeitar o limite do serviço de mapa.
+let geoQueue = Promise.resolve();
+function locate(stop) {
+  stop.precision = 'buscando';
+  render();
+  geoQueue = geoQueue.then(async () => {
+    try {
+      const r = await geocode(stop.addr);
+      Object.assign(stop, r ?? { lat: null, lon: null, precision: 'nao' });
+    } catch {
+      Object.assign(stop, { lat: null, lon: null, precision: 'nao' });
+    }
+    clearRoute();
+    save();
+    render();
+    fit();
+  });
+}
+
+// Devolve a parada onde o pacote entrou, ou null se o rastreio já estava na lista.
+function addPackage(data, duvida) {
+  const pkg = pkgOf(data);
+  if (pkg.rastreio && state.stops.some(s => s.packages.some(p => p.rastreio === pkg.rastreio))) return null;
+  const addr = addrOf(data);
+  const key = addrKey(addr);
+  const same = key && state.stops.find(s => isPending(s) && addrKey(s.addr) === key);
+  if (same) {
+    same.packages.push(pkg);
+    same.duvida ||= duvida;
+    groupOf(same);
+    save();
+    render();
+    return same;
+  }
+  const stop = { id: uid(), addr, packages: [pkg], duvida, trecho: null };
+  const g = groupOf(stop);
+  if (state.closed) stop.trecho = place(stop, state.stops.filter(s => groupOf(s) === g));
+  state.stops.push(stop);
+  clearRoute();
+  save();
+  locate(stop);
+  return stop;
+}
+
+function setPackages(pkgs, newStatus, motivo = '') {
+  for (const p of pkgs) Object.assign(p, { status: newStatus, motivo });
+  status('');
+  save();
+  render();
+}
+
+function askReason() {
+  const dlg = $('#dlg-motivo');
+  $('#motivo-outro').value = '';
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(resolve => dlg.addEventListener('close', () => {
+    const v = dlg.returnValue;
+    if (!v || v === 'cancel') return resolve(null);
+    const typed = $('#motivo-outro').value.trim();
+    resolve(v === 'outro' ? typed || 'Outro motivo' : v);
+  }, { once: true }));
+}
+
+async function notDelivered(pkgs) {
+  const motivo = await askReason();
+  if (motivo) setPackages(pkgs, 'nao', motivo);
+}
+
+async function handleFiles(input) {
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length) return;
+  if (!config().key) {
+    status('Coloque a chave do Gemini em Config para o app ler as fotos.');
+    openConfig();
+    return;
+  }
+  const problems = [];
+  for (const [i, file] of files.entries()) {
+    status(`Lendo etiqueta ${i + 1} de ${files.length}...`);
+    try {
+      const d = await readLabel(file, config());
+      if (!d.rua && !d.cep) { problems.push(`foto ${i + 1}: não achei endereço`); continue; }
+      const fixed = fixExisting(d);
+      if (fixed) {
+        signal(fixed);
+        problems.push(`foto ${i + 1}: esse pacote já estava na lista, corrigi o código dele`);
+        continue;
+      }
+      const stop = addPackage({ ...d, status: 'pendente', motivo: '' }, !!d.duvida);
+      if (stop) signal(stop);
+      else problems.push(`foto ${i + 1}: esse pacote já estava na lista`);
+    } catch (e) {
+      problems.push(`foto ${i + 1}: ${e.message}`);
+    }
+  }
+  status(problems.join(' · '));
+}
+
+// ---------- edição ----------
+
+function editDialog(values) {
+  const dlg = $('#dlg-edit');
+  const form = dlg.querySelector('form');
+  form.reset();
+  for (const [k, v] of Object.entries(values)) if (form.elements[k]) form.elements[k].value = v ?? '';
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(resolve => dlg.addEventListener('close', () => {
+    resolve(dlg.returnValue === 'ok' ? Object.fromEntries(new FormData(form)) : null);
+  }, { once: true }));
+}
+
+async function editPackage(stop, pkg) {
+  const d = await editDialog({ ...stop.addr, ...pkg });
+  if (!d) return;
+  d.rastreio = d.rastreio.replace(/\s/g, '');
+  if (d.rastreio && state.stops.some(s => s.packages.some(o => o !== pkg && o.rastreio === d.rastreio))) {
+    return status('Já existe outro pacote com esse código. Nada foi alterado.');
+  }
+  $('#signal').hidden = true;
+  if (JSON.stringify(addrOf(d)) === JSON.stringify(stop.addr)) {
+    // Endereço igual: não refaz a busca, para não perder um pino já ajustado.
+    Object.assign(pkg, tidy({ nome: d.nome, complemento: d.complemento, recebedor: d.recebedor, rastreio: d.rastreio }));
+    stop.duvida = false;
+    save();
+    render();
+    return;
+  }
+  // Tira o pacote da parada antiga e adiciona de novo, assim ele reagrupa se precisar.
+  stop.packages = stop.packages.filter(p => p.id !== pkg.id);
+  if (!stop.packages.length) state.stops = state.stops.filter(s => s !== stop);
+  const moved = addPackage({ ...pkg, ...d }, false);
+  if (moved) signal(moved);
+  clearRoute();
+}
+
+function removePackage(stop, pkg) {
+  if (!confirm('Remover esse pacote da lista?')) return;
+  stop.packages = stop.packages.filter(p => p.id !== pkg.id);
+  if (!stop.packages.length) state.stops = state.stops.filter(s => s !== stop);
+  $('#signal').hidden = true;
+  clearRoute();
+  save();
+  render();
+}
+
+// ---------- mapa ----------
+
+const map = L.map('map').setView([-12.905, -38.42], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap',
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+let line = null;
+let picking = false;
+
+function clearRoute() {
+  line?.remove();
+  line = null;
+  state.unitMin = {};
+  $('#summary').hidden = true;
+}
+
+function setStart(lat, lon) {
+  state.start = { lat, lon };
+  clearRoute();
+  save();
+  render();
+}
+
+map.on('click', e => {
+  if (!picking) return;
+  picking = false;
+  $('#map').classList.remove('picking');
+  setStart(e.latlng.lat, e.latlng.lng);
+  status('');
+});
+
+function fit() {
+  if ($('#tab-entregar').hidden) return;
+  const pts = state.stops.filter(s => s.lat != null).map(s => [s.lat, s.lon]);
+  if (state.start) pts.push([state.start.lat, state.start.lon]);
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+}
+
+const icon = (text, cls = '') => L.divIcon({ className: `pin ${cls}`, html: text, iconSize: [28, 28] });
+
+// ---------- tela ----------
+
+const BADGES = {
+  buscando: ['procurando no mapa...', 'warn'],
+  exata: ['local exato', ''],
+  manual: ['pino ajustado por você', ''],
+  rua: ['achei a rua, confira o pino', 'warn'],
+  cep: ['aproximado pelo CEP, confira o pino', 'warn'],
+  bairro: ['só achei o bairro, arraste o pino', 'bad'],
+  nao: ['não achei, edite o endereço', 'bad'],
+};
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter(Boolean));
+  return node;
+}
+
+function title(a) {
+  return [a.rua || '(sem rua)', a.numero || 's/n'].join(', ');
+}
+
+function badges(s) {
+  const [label, cls] = BADGES[s.precision] ?? BADGES.nao;
+  return el('div', { className: 'badges' },
+    el('span', { className: `badge ${cls}`, textContent: label }),
+    s.duvida && el('span', { className: 'badge bad', textContent: 'etiqueta difícil de ler, confira' }),
+  );
+}
+
+function moveSelect(s, g) {
+  const units = [...new Set(state.stops.filter(o => groupOf(o) === g && o.trecho).map(o => o.trecho))]
+    .sort((a, b) => a.localeCompare(b, 'pt', { numeric: true }));
+  const next = String(Math.max(0, ...units.map(u => parseInt(u) || 0)) + 1);
+  const select = el('select', {},
+    ...units.map(u => el('option', { value: u, textContent: g + u, selected: u === s.trecho })),
+    el('option', { value: next, textContent: `Novo trecho (${g + next})` }),
+  );
+  select.onchange = () => {
+    s.trecho = select.value;
+    clearRoute();
+    save();
+    render();
+  };
+  return el('label', { className: 'move' }, 'Mover para', select);
+}
+
+function sidesToggle(g) {
+  const input = el('input', { type: 'checkbox', checked: !!state.sides[g] });
+  input.onchange = () => {
+    if (!confirm(`Isso refaz os trechos da rua ${g}. Se as sacolas dela já estavam prontas, vai precisar separar de novo. Continuar?`)) {
+      input.checked = !input.checked;
+      return;
+    }
+    state.sides[g] = input.checked;
+    divideGroup(g);
+    $('#signal').hidden = true;
+    clearRoute();
+    save();
+    render();
+  };
+  return el('label', { className: 'sides' }, input, 'Avenida movimentada: fazer um lado da rua por vez');
+}
+
+// O que mandamos para o Maps: o pino, se foi ajustado à mão; senão o endereço com número, que o Google resolve melhor.
+function destination(s) {
+  const a = s.addr;
+  return s.precision === 'manual' ? `${s.lat},${s.lon}`
+    : [[a.rua, a.numero].filter(Boolean).join(', '), a.bairro, a.cidade, a.uf, a.cep].filter(Boolean).join(', ');
+}
+
+// Um link do Google Maps leva um destino e até 9 paradas antes dele. A origem fica de fora: o Maps usa onde a pessoa está.
+const MAPS_STOPS = 10;
+function routeLinks(stops) {
+  const box = el('div', { className: 'maps-route' });
+  for (let i = 0; i < stops.length; i += MAPS_STOPS) {
+    const part = stops.slice(i, i + MAPS_STOPS).map(destination);
+    const params = new URLSearchParams({ api: '1', travelmode: MODES[state.mode].maps, destination: part.pop() });
+    if (part.length) params.set('waypoints', part.join('|'));
+    const last = Math.min(i + MAPS_STOPS, stops.length);
+    box.append(el('a', {
+      className: 'btn', target: '_blank', rel: 'noopener',
+      href: `https://www.google.com/maps/dir/?${params}`,
+      textContent: stops.length <= MAPS_STOPS
+        ? `Abrir a rota no Maps (${stops.length} paradas)`
+        : `Abrir a rota no Maps · parte ${i / MAPS_STOPS + 1}: paradas ${i + 1} a ${last}`,
+    }));
+  }
+  return box;
+}
+
+function navLinks(s) {
+  const manual = s.precision === 'manual';
+  const q = encodeURIComponent(destination(s));
+  return el('div', { className: 'row' },
+    el('a', { className: 'btn', textContent: 'Ir pra próxima casa', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${q}` }),
+    // O Waze não tem navegação a pé.
+    state.mode !== 'pe' && el('a', { className: 'btn', textContent: 'Waze', target: '_blank', rel: 'noopener', href: `https://waze.com/ul?${manual ? 'll' : 'q'}=${q}&navigate=yes` }),
+  );
+}
+
+const names = s => [...new Set(s.packages.filter(p => p.status === 'pendente').map(p => p.nome || 'sem nome'))];
+
+// O que o entregador precisa na porta: o número da casa e por quem chamar.
+function callBox(s) {
+  const who = names(s);
+  return el('div', { className: 'call' },
+    el('div', { className: 'house' },
+      el('small', { textContent: 'Número' }),
+      el('b', { textContent: s.addr.numero || 's/n' }),
+    ),
+    el('div', { className: 'who' },
+      el('small', { textContent: who.length > 1 ? 'Chamar por' : 'Chamar' }),
+      ...who.map(n => el('b', { textContent: n })),
+    ),
+  );
+}
+
+// Código do pacote com os 4 últimos dígitos em destaque, que é por onde se acha o pacote na sacola.
+function codeTag(p) {
+  if (!p.rastreio) return null;
+  return el('span', { className: 'code-box' },
+    el('span', { className: 'code-label', textContent: 'Código do pacote' }),
+    el('span', { className: 'code' }, p.rastreio.slice(0, -4), el('b', { textContent: p.rastreio.slice(-4) })),
+  );
+}
+
+function renderSearch() {
+  $('#search-box').hidden = !state.stops.length;
+  const box = $('#found');
+  box.replaceChildren();
+  const q = norm($('#search').value);
+  if (q.length < 3) return;
+  const hits = state.stops.flatMap(s => s.packages.map(p => ({ s, p })))
+    .filter(({ p }) => [p.rastreio, ...(p.outros ?? []), p.nome, p.recebedor].some(v => norm(v).includes(q)));
+  if (!hits.length) box.append(el('p', { textContent: 'Nenhum pacote com esse código ou nome.' }));
+  const situacao = { pendente: 'falta entregar', entregue: 'entregue', nao: 'não entregue' };
+  for (const { s, p } of hits.slice(0, 8)) {
+    box.append(el('div', { className: 'hit' },
+      el('span', { className: 'letter', textContent: unitOf(s) }),
+      el('div', {},
+        el('b', { textContent: `Sacola ${unitOf(s)} · ${situacao[p.status]}` }),
+        el('span', { textContent: title(s.addr) }),
+        pkgInfo(p),
+      ),
+    ));
+  }
+}
+
+function pkgInfo(p) {
+  return el('div', { className: 'info' },
+    el('span', { className: 'who-line', textContent: p.nome || 'sem nome' }),
+    codeTag(p),
+    p.complemento && el('span', { className: 'detail', textContent: p.complemento }),
+    p.recebedor && el('span', { className: 'receiver', textContent: `Se não estiver: entregar para ${p.recebedor}` }),
+  );
+}
+
+function renderGroups() {
+  const byGroup = new Map();
+  for (const s of state.stops) {
+    const g = groupOf(s);
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(s);
+  }
+  const box = $('#groups');
+  const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.group));
+  box.replaceChildren();
+
+  const letters = [...byGroup.keys()].sort((a, b) => (a === '?') - (b === '?') || a.length - b.length || a.localeCompare(b));
+  for (const g of letters) {
+    const stops = byGroup.get(g).slice().sort((x, y) => byUnit(x, y) || byNumber(x, y));
+    const divided = stops.some(s => s.trecho);
+    const count = stops.reduce((n, s) => n + s.packages.length, 0);
+    const a = stops[0].addr;
+    const details = el('details', { className: 'group', open: open.has(g) },
+      el('summary', {},
+        el('span', { className: 'letter', textContent: g }),
+        el('span', { className: 'name' },
+          el('b', { textContent: g === '?' ? 'Conferir endereço' : a.rua }),
+          el('small', { textContent: g === '?' ? 'sem rua na leitura' : a.bairro }),
+        ),
+        el('span', { className: 'count', textContent: plural(count, 'pacote', 'pacotes') + (divided ? ` · ${plural(new Set(stops.map(unitOf)).size, 'sacola', 'sacolas')}` : '') }),
+      ),
+    );
+    details.dataset.group = g;
+    if (state.closed && g !== '?') details.append(sidesToggle(g));
+    let unit = null;
+    for (const s of stops) {
+      if (divided && unitOf(s) !== unit) {
+        unit = unitOf(s);
+        const inUnit = stops.filter(o => unitOf(o) === unit);
+        const n = inUnit.reduce((t, o) => t + o.packages.length, 0);
+        details.append(el('div', { className: 'trecho' },
+          el('b', { textContent: unit }),
+          el('span', { textContent: describe(inUnit) }),
+          el('span', { className: 'count', textContent: plural(n, 'pacote', 'pacotes') }),
+        ));
+      }
+      const item = el('div', { className: 'addr' },
+        el('h3', { textContent: title(s.addr) }),
+        el('p', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
+        badges(s),
+      );
+      for (const p of s.packages) {
+        item.append(el('div', { className: 'pkg' },
+          pkgInfo(p),
+          el('button', { textContent: 'Editar', onclick: () => editPackage(s, p) }),
+          el('button', { textContent: '✕', ariaLabel: 'Remover', onclick: () => removePackage(s, p) }),
+        ));
+      }
+      if (divided) item.append(moveSelect(s, g));
+      details.append(item);
+    }
+    box.append(details);
+  }
+  $('#empty').hidden = state.stops.length > 0;
+  $('#close-box').hidden = !state.stops.length;
+  $('#in-max').value = state.max;
+  $('#btn-close').textContent = state.closed ? 'Refazer a divisão das ruas' : 'Terminei de ler: dividir ruas longas';
+}
+
+function renderMap() {
+  layer.clearLayers();
+  if (state.start) L.marker([state.start.lat, state.start.lon], { icon: icon('▶', 'home') }).addTo(layer);
+  $('#start-label').textContent = state.start ? 'Ponto de partida definido (azul no mapa)' : 'Ponto de partida: não definido';
+
+  state.stops.forEach((s, i) => {
+    if (s.lat == null) return;
+    const pending = isPending(s);
+    const approx = !['exata', 'manual'].includes(s.precision);
+    // Paradas na mesma rua caem no mesmo ponto: afasta o desenho para nenhum pino sumir.
+    const under = state.stops.slice(0, i).filter(o => o.lat === s.lat && o.lon === s.lon).length;
+    const m = L.marker([s.lat, s.lon + under * 0.00035], {
+      icon: icon(String(i + 1), !pending ? 'done' : approx ? 'approx' : ''),
+      draggable: pending,
+    }).addTo(layer);
+    m.on('dragend', () => {
+      const p = m.getLatLng();
+      Object.assign(s, { lat: p.lat, lon: p.lng, precision: 'manual' });
+      clearRoute();
+      save();
+      render();
+    });
+  });
+}
+
+function renderModes() {
+  $('#modes').replaceChildren(...Object.entries(MODES).map(([key, m]) => el('button', {
+    textContent: m.label,
+    className: key === state.mode ? 'on' : '',
+    onclick: () => {
+      if (key === state.mode) return;
+      state.mode = key;
+      clearRoute();
+      save();
+      render();
+    },
+  })));
+}
+
+function renderDelivery() {
+  const box = $('#current');
+  const list = $('#queue');
+  box.replaceChildren();
+  list.replaceChildren();
+  const pending = state.stops.filter(isPending);
+
+  if (!pending.length) {
+    box.append(el('p', { className: 'empty', textContent: state.stops.length
+      ? 'Todas as paradas foram finalizadas. Veja a aba Resumo.'
+      : 'Nenhum pacote ainda. Comece pela aba Organizar.' }));
+    return;
+  }
+
+  const s = pending[0];
+  const unit = unitOf(s);
+  const bag = state.stops.filter(o => unitOf(o) === unit);
+  const bagPkgs = bag.flatMap(o => o.packages);
+  const done = bagPkgs.filter(p => p.status !== 'pendente').length;
+  const min = state.unitMin[unit];
+  box.append(el('div', { className: 'bag' },
+    el('span', { className: 'letter', textContent: unit }),
+    el('div', {},
+      el('b', { textContent: `Pegue a sacola ${unit}` }),
+      el('small', { textContent: [bag[0].addr.rua, s.trecho && describe(bag)].filter(Boolean).join(' · ') }),
+      el('small', { textContent: `${done} de ${plural(bagPkgs.length, 'pacote resolvido', 'pacotes resolvidos')}` +
+        (min != null ? ` · ~${Math.max(1, Math.round(min))} min ${MODES[state.mode].verb}` : '') }),
+    ),
+  ));
+  const open = s.packages.filter(p => p.status === 'pendente');
+  const card = el('div', { className: 'card' },
+    el('small', { textContent: `Próxima parada · ${state.stops.length - pending.length + 1} de ${state.stops.length} · sacola ${unit}` }),
+    el('h2', { textContent: title(s.addr) }),
+    el('p', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
+    callBox(s),
+    badges(s),
+    navLinks(s),
+  );
+  for (const p of open) {
+    card.append(el('div', { className: 'deliver' },
+      pkgInfo(p),
+      el('div', { className: 'row' },
+        el('button', { className: 'ok', textContent: 'Entregue', onclick: () => setPackages([p], 'entregue') }),
+        el('button', { className: 'no', textContent: 'Não entregue', onclick: () => notDelivered([p]) }),
+      ),
+    ));
+  }
+  const bagLeft = pending.filter(o => unitOf(o) === unit);
+  if (bagLeft.length > 1) card.querySelector('.row').after(routeLinks(bagLeft));
+  if (open.length > 1) {
+    card.append(el('button', { className: 'wide ok', textContent: `Entreguei os ${open.length} pacotes`, onclick: () => setPackages(open, 'entregue') }));
+  }
+  if (pending.length > 1) {
+    card.append(el('button', { className: 'link', textContent: 'Pular por agora (vai pro fim da fila)', onclick: () => {
+      state.stops = [...state.stops.filter(o => o !== s), s];
+      clearRoute();
+      save();
+      render();
+    } }));
+  }
+  box.append(card);
+
+  if (pending.length > 1) list.append(el('li', { className: 'head', textContent: 'Depois' }));
+  for (const n of pending.slice(1)) {
+    list.append(el('li', {},
+      el('span', { className: 'letter small', textContent: unitOf(n) }),
+      el('span', { className: 'name' }, title(n.addr),
+        el('small', { textContent: names(n).join(', ') }),
+        unitOf(n) !== unit && el('small', { textContent: `sacola ${unitOf(n)}` })),
+      el('button', { textContent: 'Ir agora', onclick: () => {
+        state.stops = [n, ...state.stops.filter(o => o !== n)];
+        clearRoute();
+        save();
+        render();
+      } }),
+    ));
+  }
+}
+
+function renderReport() {
+  const box = $('#report');
+  box.replaceChildren();
+  const all = state.stops.flatMap(s => s.packages.map(p => ({ s, p })));
+  if (!all.length) {
+    box.append(el('p', { className: 'empty', textContent: 'O resumo aparece aqui quando houver pacotes.' }));
+    return;
+  }
+  const of = st => all.filter(x => x.p.status === st);
+  const [ok, no, left] = [of('entregue'), of('nao'), of('pendente')];
+  const tile = (n, label, cls) => el('div', { className: `tile ${cls}` }, el('b', { textContent: n }), el('span', { textContent: label }));
+  box.append(el('div', { className: 'tiles' },
+    tile(ok.length, 'entregues', 'ok'), tile(no.length, 'não entregues', 'no'), tile(left.length, 'faltam', '')));
+
+  const section = (heading, items, action) => {
+    if (!items.length) return;
+    box.append(el('h2', { textContent: heading }));
+    for (const { s, p } of items) {
+      box.append(el('div', { className: 'result' },
+        el('div', {},
+          el('b', { textContent: title(s.addr) }),
+          p.motivo && el('small', { textContent: p.motivo }),
+          pkgInfo(p),
+        ),
+        el('button', { textContent: action, onclick: () => setPackages([p], 'pendente') }),
+      ));
+    }
+  };
+  section('Não entregues', no, 'Tentar de novo');
+  section('Entregues', ok, 'Desfazer');
+
+  const copy = el('button', { className: 'wide', textContent: 'Copiar resumo para o WhatsApp' });
+  copy.onclick = async () => {
+    const text = [
+      `Entregues: ${ok.length} · Não entregues: ${no.length} · Faltam: ${left.length}`,
+      ...no.map(({ s, p }) => `- ${p.rastreio ? p.rastreio + ' · ' : ''}${title(s.addr)} (${p.nome || 'sem nome'}): ${p.motivo}`),
+    ].join('\n');
+    if (await copyText(text)) copy.textContent = 'Resumo copiado';
+    else status('Não consegui copiar neste navegador.');
+  };
+  box.append(copy, el('button', { className: 'link', textContent: 'Encerrar o dia e apagar todos os pacotes', onclick: clearAll }));
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Em http (teste pelo wifi) o navegador não libera a API de clipboard.
+    const t = el('textarea', { value: text });
+    document.body.append(t);
+    t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return ok;
+  }
+}
+
+function render() {
+  renderGroups();
+  renderModes();
+  renderMap();
+  renderDelivery();
+  renderReport();
+  renderSearch();
+}
+
+function showTab(name) {
+  for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
+  for (const t of ['organizar', 'entregar', 'resumo']) $(`#tab-${t}`).hidden = t !== name;
+  if (name === 'entregar') {
+    map.invalidateSize();
+    fit();
+  }
+}
+
+// ---------- ações ----------
+
+$('#search').oninput = renderSearch;
+$('#tabs').onclick = e => e.target.dataset.tab && showTab(e.target.dataset.tab);
+$('#in-camera').onchange = e => handleFiles(e.target);
+$('#in-galeria').onchange = e => handleFiles(e.target);
+$('#btn-manual').onclick = async () => {
+  const d = await editDialog({ cidade: 'Salvador', uf: 'BA' });
+  if (!d || !(d.rua || d.cep)) return;
+  const stop = addPackage(d, false);
+  if (stop) signal(stop);
+  else status('Esse pacote já estava na lista.');
+};
+
+$('#in-max').onchange = e => {
+  state.max = Math.min(200, Math.max(3, parseInt(e.target.value) || 20));
+  e.target.value = state.max;
+  save();
+};
+$('#btn-close').onclick = () => {
+  if (state.closed && !confirm('Isso refaz os trechos de todas as ruas. Se as sacolas já estavam prontas, vai precisar separar de novo. Continuar?')) return;
+  state.closed = true;
+  for (const g of new Set(state.stops.map(groupOf))) if (g !== '?') divideGroup(g);
+  $('#signal').hidden = true;
+  const units = new Map();
+  for (const s of state.stops) if (s.trecho) units.set(groupOf(s), (units.get(groupOf(s)) ?? new Set()).add(unitOf(s)));
+  clearRoute();
+  save();
+  render();
+  status(units.size
+    ? [...units].map(([g, u]) => `Separe o grupo ${g} em ${u.size} sacolas`).join(' · ') + '. Toque no grupo para ver o que vai em cada uma.'
+    : 'Nenhuma rua precisou ser dividida. É uma sacola por rua.');
+};
+
+$('#btn-gps').onclick = () => {
+  if (!navigator.geolocation || !isSecureContext) {
+    status('O GPS só funciona com o app em https. Por enquanto use "Marcar no mapa".');
+    return;
+  }
+  status('Pegando sua localização...');
+  navigator.geolocation.getCurrentPosition(
+    p => { status(''); setStart(p.coords.latitude, p.coords.longitude); fit(); },
+    () => status('Não consegui sua localização. Use "Marcar no mapa".'),
+    { enableHighAccuracy: true, timeout: 15000 },
+  );
+};
+
+$('#btn-pick').onclick = () => {
+  picking = true;
+  $('#map').classList.add('picking');
+  status('Toque no mapa onde a rota começa.');
+};
+
+$('#btn-route').onclick = async () => {
+  const btn = $('#btn-route');
+  btn.disabled = true;
+  try {
+    status('Aguardando localizar os endereços...');
+    await geoQueue;
+    if (!state.start) return status('Defina o ponto de partida primeiro (localização ou marcar no mapa).');
+    const open = state.stops.filter(isPending);
+    // Pré-ordena por sacola e número: quando várias casas caem no mesmo ponto do mapa, saem em ordem de numeração.
+    const ok = open.filter(s => s.lat != null).sort((x, y) => byUnit(x, y) || byNumber(x, y));
+    const lost = open.filter(s => s.lat == null);
+    if (!ok.length) return status('Não tem nenhuma parada localizada para roteirizar.');
+
+    status('Calculando a melhor ordem...');
+    const r = await bestRoute(state.start, ok, unitOf, state.mode);
+    state.stops = [...state.stops.filter(s => !isPending(s)), ...r.ordered, ...lost];
+    clearRoute();
+    state.unitMin = r.unitMin;
+    save();
+    render();
+    line = L.polyline(r.line, { color: '#1463d6', weight: 4, opacity: .75 }).addTo(map);
+    fit();
+    const pkgs = ok.reduce((n, s) => n + s.packages.filter(p => p.status === 'pendente').length, 0);
+    $('#summary').textContent = `${plural(ok.length, 'parada', 'paradas')} · ${plural(pkgs, 'pacote', 'pacotes')}` +
+      (r.km != null ? ` · ${r.km.toFixed(1)} km · ~${Math.round(r.min)} min ${MODES[state.mode].verb}` : ' · rota em linha reta (sem serviço de ruas)');
+    $('#summary').hidden = false;
+    status(lost.length ? `${plural(lost.length, 'parada ficou', 'paradas ficaram')} sem posição no mapa e foi pro fim da fila. Confira o endereço.` : '');
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+function clearAll() {
+  if (!confirm('Apagar todos os pacotes e o resumo do dia?')) return;
+  state.stops = [];
+  state.groups = {};
+  state.closed = false;
+  state.sides = {};
+  $('#search').value = '';
+  $('#signal').hidden = true;
+  clearRoute();
+  status('');
+  save();
+  render();
+  showTab('organizar');
+}
+
+function openConfig() {
+  $('#cfg-key').value = config().key;
+  $('#cfg-model').value = config().model;
+  $('#dlg-config').returnValue = '';
+  $('#dlg-config').showModal();
+}
+$('#btn-config').onclick = openConfig;
+$('#dlg-config').addEventListener('close', () => {
+  if ($('#dlg-config').returnValue !== 'ok') return;
+  localStorage.setItem('logrota.key', $('#cfg-key').value.trim());
+  localStorage.setItem('logrota.model', $('#cfg-model').value.trim());
+  status('');
+});
+
+// Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.
+for (const s of state.stops) {
+  for (const p of s.packages) {
+    p.status ??= s.done ? 'entregue' : 'pendente';
+    p.motivo ??= '';
+    tidy(p);
+  }
+  delete s.done;
+}
+
+// Uma busca interrompida por recarregar a página recomeça sozinha.
+state.stops.filter(s => s.precision === 'buscando').forEach(locate);
+render();
+save();

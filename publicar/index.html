@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d7263d">
+  <title>Log Rota</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Log Rota</h1>
+    <button id="btn-config" class="ghost">Config</button>
+  </header>
+
+  <nav id="tabs">
+    <button data-tab="organizar" class="on">1. Organizar</button>
+    <button data-tab="entregar">2. Entregar</button>
+    <button data-tab="resumo">3. Resumo</button>
+  </nav>
+
+  <main>
+    <p id="status" class="status" hidden></p>
+
+    <div id="search-box" class="search" hidden>
+      <input id="search" type="search" placeholder="Achar pacote: código ou nome" autocomplete="off">
+      <div id="found"></div>
+    </div>
+
+    <section id="tab-organizar">
+      <div class="actions">
+        <label class="btn primary">
+          Tirar foto
+          <input id="in-camera" type="file" accept="image/*" capture="environment" hidden>
+        </label>
+        <label class="btn">
+          Galeria
+          <input id="in-galeria" type="file" accept="image/*" multiple hidden>
+        </label>
+        <button id="btn-manual" class="btn">Digitar</button>
+      </div>
+
+      <div id="signal" class="signal" hidden></div>
+      <div id="close-box" class="close" hidden>
+        <label>Pacotes por sacola
+          <input id="in-max" type="number" min="3" max="200" inputmode="numeric">
+        </label>
+        <button id="btn-close" class="btn primary wide"></button>
+      </div>
+      <div id="groups"></div>
+      <p id="empty" class="empty">Nenhum pacote ainda. Tire uma foto da etiqueta.</p>
+    </section>
+
+    <section id="tab-entregar" hidden>
+      <div id="modes" class="modes"></div>
+      <div id="map"></div>
+      <div class="start">
+        <span id="start-label"></span>
+        <button id="btn-gps">Minha localização</button>
+        <button id="btn-pick">Marcar no mapa</button>
+      </div>
+
+      <button id="btn-route" class="btn primary wide">Gerar melhor rota</button>
+      <p id="summary" class="summary" hidden></p>
+
+      <div id="current"></div>
+      <ul id="queue"></ul>
+    </section>
+
+    <section id="tab-resumo" hidden>
+      <div id="report"></div>
+    </section>
+  </main>
+
+  <dialog id="dlg-config">
+    <form method="dialog">
+      <!-- Primeiro botão do form: é o que o Enter aciona. Sem ele, Enter seria "Cancelar". -->
+      <button value="ok" hidden></button>
+      <h2>Configuração</h2>
+      <label>Chave da API do Gemini
+        <input id="cfg-key" type="password" autocomplete="off" placeholder="cole a chave aqui">
+      </label>
+      <p class="hint">Gere em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Fica salva só neste aparelho.</p>
+      <label>Modelo
+        <input id="cfg-model">
+      </label>
+      <div class="row">
+        <button value="cancel">Cancelar</button>
+        <button value="ok" class="primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-edit">
+    <form method="dialog">
+      <button value="ok" hidden></button>
+      <h2>Endereço do pacote</h2>
+      <label>Destinatário <input name="nome"></label>
+      <label>Código do pacote <input name="rastreio" autocomplete="off"></label>
+      <label>Rua <input name="rua"></label>
+      <label>Número <input name="numero"></label>
+      <label>Complemento / referência <input name="complemento"></label>
+      <label>Se não estiver, entregar para <input name="recebedor"></label>
+      <label>Bairro <input name="bairro"></label>
+      <label>Cidade <input name="cidade"></label>
+      <label>UF <input name="uf" maxlength="2"></label>
+      <label>CEP <input name="cep" inputmode="numeric"></label>
+      <div class="row">
+        <button value="cancel" formnovalidate>Cancelar</button>
+        <button value="ok" class="primary">Salvar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-motivo">
+    <form method="dialog">
+      <h2>Por que não foi entregue?</h2>
+      <!-- Primeiro botão do form: é o que o Enter aciona no campo "outro". -->
+      <button value="outro" hidden></button>
+      <div class="motivos">
+        <button value="Cliente ausente">Cliente ausente</button>
+        <button value="Endereço errado">Endereço errado</button>
+        <button value="Endereço não encontrado">Endereço não encontrado</button>
+        <button value="Cliente recusou">Cliente recusou</button>
+        <button value="Área de risco">Área de risco</button>
+        <button value="outro">Outro motivo</button>
+      </div>
+      <label>Se for outro, escreva
+        <input id="motivo-outro" placeholder="ex.: portão com cachorro solto">
+      </label>
+      <div class="row">
+        <button value="cancel">Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

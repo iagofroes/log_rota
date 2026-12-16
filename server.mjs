@@ -1,0 +1,30 @@
+// Servidor local só para testar: node server.mjs
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
+
+const port = process.env.PORT || 5173;
+const files = {
+  '/': ['index.html', 'text/html'],
+  '/index.html': ['index.html', 'text/html'],
+  '/style.css': ['style.css', 'text/css'],
+  '/js/app.js': ['js/app.js', 'text/javascript'],
+  '/js/extract.js': ['js/extract.js', 'text/javascript'],
+  '/js/geo.js': ['js/geo.js', 'text/javascript'],
+  '/js/route.js': ['js/route.js', 'text/javascript'],
+  '/js/trechos.js': ['js/trechos.js', 'text/javascript'],
+};
+
+createServer(async (req, res) => {
+  const hit = files[new URL(req.url, 'http://x').pathname];
+  if (!hit) return res.writeHead(404).end('not found');
+  res.writeHead(200, { 'Content-Type': `${hit[1]}; charset=utf-8`, 'Cache-Control': 'no-store' });
+  res.end(await readFile(new URL(hit[0], import.meta.url)));
+}).listen(port, () => {
+  console.log(`No computador: http://localhost:${port}`);
+  for (const list of Object.values(networkInterfaces())) {
+    for (const i of list ?? []) {
+      if (i.family === 'IPv4' && !i.internal) console.log(`No celular (mesmo wifi): http://${i.address}:${port}`);
+    }
+  }
+});
