@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Rotaxé · Admin</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="admin">
+  <header>
+    <h1><span class="r">Rota</span><span class="x">xé</span></h1>
+    <a class="btn ghost" href="./">Voltar ao app</a>
+  </header>
+  <main>
+    <p id="status" class="status" hidden></p>
+
+    <section id="entrar">
+      <h2>Painel de admin</h2>
+      <form id="form-entrar">
+        <label>Senha de admin
+          <input id="senha" type="password" autocomplete="off">
+        </label>
+        <button class="primary wide">Entrar</button>
+      </form>
+    </section>
+
+    <div id="painel" hidden>
+      <section>
+        <h2>Dar acesso a uma pessoa</h2>
+        <form id="form-novo">
+          <label>Nome <input id="nome" placeholder="ex.: João" maxlength="60"></label>
+          <label>Fotos por dia <input id="limite" type="number" value="300" min="1" max="5000" inputmode="numeric"></label>
+          <button class="primary wide">Criar acesso</button>
+        </form>
+        <div id="novo" hidden>
+          <p class="alert-box ok">Acesso criado. Mande este link só pra essa pessoa. Ele não vai aparecer de novo.</p>
+          <textarea id="link" rows="3" readonly></textarea>
+          <button id="copiar" class="wide">Copiar link</button>
+        </div>
+      </section>
+      <section>
+        <h2>Quem tem acesso</h2>
+        <div id="lista"></div>
+      </section>
+    </div>
+
+    <section>
+      <h2>Testes de segurança</h2>
+      <button id="testar" class="wide">Rodar os testes</button>
+      <div id="testes" class="checks"></div>
+    </section>
+  </main>
+  <script type="module" src="js/admin.js"></script>
+</body>
+</html>

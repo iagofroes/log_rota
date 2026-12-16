@@ -1,6 +1,7 @@
 import { readLabel } from './extract.js';
 import { geocode } from './geo.js';
 import { bestRoute, MODES } from './route.js';
+import { SERVIDOR } from './config.js';
 import { divide, place, describe } from './trechos.js';
 import { queue, learn, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
 
@@ -19,10 +20,24 @@ const config = () => {
   const model = localStorage.getItem('logrota.model');
   return {
     key: localStorage.getItem('logrota.key') || '',
+    codigo: localStorage.getItem('logrota.codigo') || '',
     // 'gemini-flash-latest' era o padrão antigo, gravado ao salvar a Config.
     model: !model || model === 'gemini-flash-latest' ? DEFAULT_MODEL : model,
   };
 };
+
+const hasAccess = () => SERVIDOR ? !!config().codigo : !!config().key;
+
+// Link de convite do admin: o código chega depois do # e sai da barra de endereço na hora.
+function takeInvite() {
+  const invite = location.hash.match(/^#codigo=([a-f0-9]{36})$/);
+  if (!invite) return false;
+  localStorage.setItem('logrota.codigo', invite[1]);
+  history.replaceState(null, '', location.pathname + location.search);
+  return true;
+}
+takeInvite();
+window.addEventListener('hashchange', () => takeInvite() && renderAlerts());
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const plain = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -117,6 +132,7 @@ function signal(stop) {
   const count = state.stops.filter(s => unitOf(s) === g).reduce((n, s) => n + s.packages.length, 0);
   const box = $('#signal');
   box.hidden = false;
+  box.className = `signal ${groupOf(stop) === '?' ? 'bad' : stop.duvida ? 'warn' : ''}`;
   box.replaceChildren(
     el('div', { className: 'letter', textContent: g }),
     el('div', {},
@@ -131,9 +147,26 @@ function signal(stop) {
 
 // ---------- estado ----------
 
-function status(msg) {
+function status(msg, level = 'warn') {
   $('#status').hidden = !msg;
+  $('#status').className = `status ${level}`;
   $('#status').textContent = msg || '';
+}
+
+// Alertas permanentes: aparecem enquanto a situação durar.
+const severity = s => s.duvida || ['bairro', 'nao'].includes(s.precision) ? 'bad' : ['exata', 'manual'].includes(s.precision) ? 'ok' : 'warn';
+function renderAlerts() {
+  const list = [];
+  if (!navigator.onLine) list.push(['bad', 'Sem internet. As fotos ficam guardadas e são lidas quando o sinal voltar.']);
+  if (!hasAccess()) list.push(['bad', SERVIDOR ? 'Falta o seu código de acesso. Abra o app pelo link que te mandaram ou cole o código em Config.' : 'Falta a chave da IA. Cole em Config para o app ler as fotos.']);
+  const bad = state.stops.filter(s => isPending(s) && s.precision !== 'buscando' && severity(s) === 'bad').length;
+  if (bad) list.push(['bad', `${plural(bad, 'endereço precisa', 'endereços precisam')} de conferência. Procure o que está em vermelho.`]);
+  const noCode = state.stops.flatMap(s => s.packages).filter(p => p.status === 'pendente' && !p.rastreio).length;
+  if (noCode) list.push(['warn', `${plural(noCode, 'pacote está', 'pacotes estão')} sem o código. Dá pra preencher em Editar.`]);
+  // Na entrega a tela é do pacote atual: só o aviso de internet continua.
+  const delivering = state.routed && !$('#tab-entregar').hidden;
+  const shown = delivering ? list.filter(([, t]) => t.startsWith('Sem internet')) : list;
+  $('#alerts').replaceChildren(...shown.map(([level, text]) => el('p', { className: `alert-box ${level}`, textContent: text })));
 }
 
 // Geocodificações em série, para respeitar o limite do serviço de mapa.
@@ -239,7 +272,7 @@ async function notDelivered(pkgs) {
 // Lê uma foto com a IA e põe o pacote na lista. Devolve um aviso para a pessoa, ou ''.
 // Lança erro se a IA não respondeu ou não achou endereço: aí a foto vai para a fila.
 async function readPhoto(blob) {
-  if (!config().key) throw Object.assign(new Error('falta a chave do Gemini em Config'), { noKey: true });
+  if (!hasAccess()) throw Object.assign(new Error(SERVIDOR ? 'falta o código de acesso em Config' : 'falta a chave do Gemini em Config'), { noKey: true });
   // O leitor de código de barras é baixado no primeiro uso: com sinal ruim, a leitura não espera por ele.
   const barcodes = Promise.race([readBarcodes(blob), new Promise(ok => setTimeout(ok, 6000, []))]);
   const [d, bars] = await Promise.all([readLabel(blob, config()), barcodes]);
@@ -415,7 +448,7 @@ async function editPackage(stop, pkg) {
   if (!d) return;
   d.rastreio = d.rastreio.replace(/\s/g, '');
   if (d.rastreio && state.stops.some(s => s.packages.some(o => o !== pkg && o.rastreio === d.rastreio))) {
-    return status('Já existe outro pacote com esse código. Nada foi alterado.');
+    return status('Já existe outro pacote com esse código. Nada foi alterado.', 'bad');
   }
   $('#signal').hidden = true;
   learn(addrOf(d), true);
@@ -466,7 +499,7 @@ function clearRoute() {
 // O traçado fica salvo: a página pode ser recarregada quando a pessoa vai ao Maps e volta.
 function drawRoute() {
   line?.remove();
-  line = state.line ? L.polyline(state.line, { color: '#1463d6', weight: 4, opacity: .75 }).addTo(map) : null;
+  line = state.line ? L.polyline(state.line, { color: '#111', weight: 4, opacity: .75 }).addTo(map) : null;
   $('#summary').hidden = !state.summary;
   $('#summary').textContent = state.summary || '';
 }
@@ -671,7 +704,8 @@ function renderGroups() {
     const divided = stops.some(s => s.trecho);
     const count = stops.reduce((n, s) => n + s.packages.length, 0);
     const a = stops[0].addr;
-    const details = el('details', { className: 'group', open: open.has(g) },
+    const worst = g === '?' || stops.some(s => severity(s) === 'bad') ? 'bad' : stops.some(s => severity(s) === 'warn') ? 'warn' : 'ok';
+    const details = el('details', { className: `group ${worst}`, open: open.has(g) },
       el('summary', {},
         el('span', { className: 'letter', textContent: g }),
         el('span', { className: 'name' },
@@ -727,11 +761,11 @@ function renderMap() {
   state.stops.forEach((s, i) => {
     if (s.lat == null) return;
     const pending = isPending(s);
-    const approx = !['exata', 'manual'].includes(s.precision);
+    const cls = !pending ? (s.packages.some(p => p.status === 'nao') ? 'bad' : 'done') : { ok: '', warn: 'approx', bad: 'bad' }[severity(s)];
     // Paradas na mesma rua caem no mesmo ponto: afasta o desenho para nenhum pino sumir.
     const under = state.stops.slice(0, i).filter(o => o.lat === s.lat && o.lon === s.lon).length;
     const m = L.marker([s.lat, s.lon + under * 0.00035], {
-      icon: icon(String(i + 1), !pending ? 'done' : approx ? 'approx' : ''),
+      icon: icon(String(i + 1), cls),
       draggable: pending,
     }).addTo(layer);
     m.on('dragend', () => {
@@ -941,7 +975,7 @@ function renderReport() {
       ...no.map(({ s, p }) => `- ${p.rastreio ? p.rastreio + ' · ' : ''}${title(s.addr)} (${p.nome || 'sem nome'}): ${p.motivo}`),
     ].join('\n');
     if (await copyText(text)) copy.textContent = 'Resumo copiado';
-    else status('Não consegui copiar neste navegador.');
+    else status('Não consegui copiar neste navegador.', 'bad');
   };
   box.append(copy, el('button', { className: 'link', textContent: 'Encerrar o dia e apagar todos os pacotes', onclick: clearAll }));
 }
@@ -968,12 +1002,14 @@ function render() {
   renderDelivery();
   renderReport();
   renderSearch();
+  renderAlerts();
 }
 
 function showTab(name) {
   hideToast();
   for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
   for (const t of ['organizar', 'entregar', 'resumo']) $(`#tab-${t}`).hidden = t !== name;
+  renderAlerts();
   if (name === 'entregar') {
     map.invalidateSize();
     fit();
@@ -1014,7 +1050,8 @@ $('#in-scan').onchange = async e => {
     note.textContent = codes.length ? 'Apareceu mais de um código na foto. Chegue mais perto de um só.' : 'Não achei o código. Tente mais perto e com luz.';
   }
 };
-window.addEventListener('online', () => retryQueue(true));
+window.addEventListener('online', () => { renderAlerts(); retryQueue(true); });
+window.addEventListener('offline', renderAlerts);
 setInterval(async () => {
   if ((await queue.list().catch(() => [])).some(i => i.auto)) retryQueue(true);
 }, 60000);
@@ -1047,7 +1084,7 @@ $('#btn-close').onclick = () => {
   render();
   status(units.size
     ? [...units].map(([g, u]) => `Separe o grupo ${g} em ${u.size} sacolas`).join(' · ') + '. Toque no grupo para ver o que vai em cada uma.'
-    : 'Nenhuma rua precisou ser dividida. É uma sacola por rua.');
+    : 'Nenhuma rua precisou ser dividida. É uma sacola por rua.', 'ok');
 };
 
 $('#btn-gps').onclick = () => {
@@ -1058,7 +1095,7 @@ $('#btn-gps').onclick = () => {
   status('Pegando sua localização...');
   navigator.geolocation.getCurrentPosition(
     p => { status(''); setStart(p.coords.latitude, p.coords.longitude); fit(); },
-    () => status('Não consegui sua localização. Use "Marcar no mapa".'),
+    () => status('Não consegui sua localização. Use "Marcar no mapa".', 'bad'),
     { enableHighAccuracy: true, timeout: 15000 },
   );
 };
@@ -1083,7 +1120,7 @@ async function generateRoute() {
     // Pré-ordena por sacola e número: quando várias casas caem no mesmo ponto do mapa, saem em ordem de numeração.
     const ok = open.filter(s => s.lat != null).sort((x, y) => byUnit(x, y) || byNumber(x, y));
     const lost = open.filter(s => s.lat == null);
-    if (!ok.length) return status('Não tem nenhuma parada localizada para roteirizar.');
+    if (!ok.length) return status('Não tem nenhuma parada localizada para roteirizar.', 'bad');
 
     status('Calculando a melhor ordem...');
     const r = await bestRoute(state.start, ok, unitOf, state.mode);
@@ -1133,6 +1170,9 @@ async function clearAll() {
 }
 
 function openConfig() {
+  $('#cfg-server').hidden = !SERVIDOR;
+  $('#cfg-direct').hidden = !!SERVIDOR;
+  $('#cfg-code').value = config().codigo;
   $('#cfg-key').value = config().key;
   $('#cfg-model').value = config().model;
   $('#dlg-config').returnValue = '';
@@ -1142,10 +1182,12 @@ $('#btn-config').onclick = openConfig;
 $('#dlg-config').addEventListener('close', () => {
   if ($('#dlg-config').returnValue !== 'ok') return;
   localStorage.setItem('logrota.key', $('#cfg-key').value.trim());
+  localStorage.setItem('logrota.codigo', $('#cfg-code').value.trim());
+  renderAlerts();
   localStorage.setItem('logrota.model', $('#cfg-model').value.trim());
   status('');
   // Com chave nova, as fotos que esperavam por ela podem ser lidas.
-  if (config().key) retryQueue(false);
+  if (hasAccess()) retryQueue(false);
 });
 
 // Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.

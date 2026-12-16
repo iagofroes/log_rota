@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#d7263d">
+  <meta name="theme-color" content="#ffffff">
   <title>Rotaxé</title>
   <meta name="application-name" content="Rotaxé">
   <meta name="apple-mobile-web-app-title" content="Rotaxé">
@@ -12,7 +12,7 @@
 </head>
 <body>
   <header>
-    <h1>Rotaxé</h1>
+    <h1><span class="r">Rota</span><span class="x">xé</span></h1>
     <button id="btn-config" class="ghost">Config</button>
   </header>
 
@@ -23,6 +23,7 @@
   </nav>
 
   <main>
+    <div id="alerts"></div>
     <p id="status" class="status" hidden></p>
 
     <div id="search-box" class="search" hidden>
@@ -90,13 +91,22 @@
       <!-- Primeiro botão do form: é o que o Enter aciona. Sem ele, Enter seria "Cancelar". -->
       <button value="ok" hidden></button>
       <h2>Configuração</h2>
-      <label>Chave da API do Gemini
-        <input id="cfg-key" type="password" autocomplete="off" placeholder="cole a chave aqui">
-      </label>
-      <p class="hint">Gere em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Fica salva só neste aparelho.</p>
-      <label>Modelo
-        <input id="cfg-model">
-      </label>
+      <div id="cfg-server" hidden>
+        <label>Código de acesso
+          <input id="cfg-code" type="password" autocomplete="off" placeholder="vem no link que você recebeu">
+        </label>
+        <p class="hint">Se você abriu o app pelo link que te mandaram, já está preenchido.</p>
+      </div>
+      <div id="cfg-direct">
+        <label>Chave da API do Gemini
+          <input id="cfg-key" type="password" autocomplete="off" placeholder="cole a chave aqui">
+        </label>
+        <p class="hint">Gere em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Fica salva só neste aparelho.</p>
+        <label>Modelo
+          <input id="cfg-model">
+        </label>
+      </div>
+      <p class="hint"><a href="admin.html">Painel de admin</a></p>
       <div class="row">
         <button value="cancel">Cancelar</button>
         <button value="ok" class="primary">Salvar</button>

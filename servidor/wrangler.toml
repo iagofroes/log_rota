@@ -1,0 +1,20 @@
+name = "rotaxe"
+main = "worker.js"
+compatibility_date = "2026-06-01"
+
+[vars]
+# Sites que podem chamar este servidor, separados por vírgula.
+ORIGENS = "https://iagofroes.github.io"
+MODELO = "gemini-3.5-flash-lite"
+# Teto de fotos por dia somando todo mundo.
+LIMITE_GERAL = "1500"
+
+[[durable_objects.bindings]]
+name = "DADOS"
+class_name = "Dados"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Dados"]
+
+# GEMINI_KEY e ADMIN_SENHA NÃO entram aqui: são cadastrados com "wrangler secret put".
