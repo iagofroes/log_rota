@@ -32,7 +32,8 @@ button:disabled { opacity: .4; cursor: default; }
 .row > * { flex: 1; }
 
 .actions, .dock { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; max-width: 640px; margin: 0 auto; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--branco); border-top: 1px solid var(--linha); }
-.actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.actions { display: grid; grid-template-columns: 1fr 1.35fr 1fr; gap: 8px; }
+.actions .btn:not(.primary) { padding: 10px 4px; font-size: 14px; white-space: nowrap; }
 .actions .primary { grid-column: 1 / -1; padding: 16px; font-size: 18px; }
 .dock { display: grid; gap: 8px; }
 .dock button { padding: 16px 8px; font-size: 17px; }
@@ -218,7 +219,12 @@ input:not([type=checkbox]), select, textarea, .admin input, .admin textarea, dia
 body:has(dialog[open]) { overflow: hidden; }
 dialog { overscroll-behavior: contain; }
 /* Cancelar e Salvar sempre à vista, mesmo com o formulário rolando */
-#dlg-edit .row { position: sticky; bottom: -16px; margin: 16px -16px -16px; padding: 12px 16px 16px; background: var(--branco); border-top: 1px solid var(--linha); }
+#print-list { display: grid; gap: 6px; margin-top: 10px; }
+#print-list label.result { display: flex; margin: 0; font-size: 14px; color: var(--texto); }
+#print-list .result.doubt { background: var(--amarelo-fundo); }
+#print-list .result.off { opacity: .55; cursor: default; }
+#print-list small.warn-text { color: var(--amarelo-texto); }
+#dlg-print .row, #dlg-edit .row { position: sticky; bottom: -16px; margin: 16px -16px -16px; padding: 12px 16px 16px; background: var(--branco); border-top: 1px solid var(--linha); }
 
 /* painel de admin */
 .admin main { padding-bottom: 40px; }

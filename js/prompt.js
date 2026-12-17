@@ -27,9 +27,34 @@ export const SCHEMA = {
   required: [...FIELDS, 'codigos', 'duvida'],
 };
 
-export function geminiBody(jpegBase64) {
+// Print da lista de entregas do app da transportadora: vários pacotes numa imagem só.
+// Ainda genérico. Para afinar para o app da J&T, é este texto que se ajusta.
+export const PROMPT_LISTA = `Esta imagem é um print de um aplicativo de entregas no Brasil, com um ou mais pacotes para entregar.
+Devolva em "pacotes" um item para cada pacote que aparece, na ordem da tela.
+- "rua": só o logradouro, sem o número.
+- "numero": o número da casa. Se não existir, "".
+- "nome": o nome do destinatário.
+- "complemento": casa, andar, bloco, caminho, ponto de referência.
+- "recebedor": quem está autorizado a receber no lugar do destinatário, se aparecer.
+- "cep": 8 dígitos, sem traço.
+- "rastreio": o código do pacote, só dígitos e letras, só se aparecer inteiro.
+- "codigos": outros números de pedido ou de rastreio do mesmo pacote.
+- Nunca invente nem complete com o que não está na tela. Campo que não aparece fica "".
+- Não copie dados de um pacote para outro.
+- "duvida": true se o item está cortado pela borda, se o endereço aparece abreviado com "..." ou se você teve que deduzir algo.
+- Ignore menus, botões, totais, horários e o nome do entregador.
+- Se a imagem não mostra nenhum pacote, devolva "pacotes" vazio.`;
+
+export const SCHEMA_LISTA = {
+  type: 'OBJECT',
+  properties: { pacotes: { type: 'ARRAY', items: SCHEMA } },
+  required: ['pacotes'],
+};
+
+export function geminiBody(jpegBase64, tipo = 'etiqueta') {
+  const lista = tipo === 'lista';
   return JSON.stringify({
-    contents: [{ parts: [{ text: PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: jpegBase64 } }] }],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, temperature: 0 },
+    contents: [{ parts: [{ text: lista ? PROMPT_LISTA : PROMPT }, { inline_data: { mime_type: 'image/jpeg', data: jpegBase64 } }] }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: lista ? SCHEMA_LISTA : SCHEMA, temperature: 0 },
   });
 }

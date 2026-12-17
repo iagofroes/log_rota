@@ -16,19 +16,20 @@ async function toJpegBase64(file, maxSide = 1600) {
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-function request(jpeg, { key, model, codigo }) {
+function request(jpeg, tipo, { key, model, codigo }) {
   if (SERVIDOR) {
-    return [`${SERVIDOR}/v1/ler`, { 'Content-Type': 'application/json', 'X-Codigo': codigo }, JSON.stringify({ imagem: jpeg })];
+    return [`${SERVIDOR}/v1/ler`, { 'Content-Type': 'application/json', 'X-Codigo': codigo }, JSON.stringify({ imagem: jpeg, tipo })];
   }
   return [
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    geminiBody(jpeg),
+    geminiBody(jpeg, tipo),
   ];
 }
 
-export async function readLabel(file, cfg) {
-  const [url, headers, body] = request(await toJpegBase64(file), cfg);
+// tipo: 'etiqueta' devolve um pacote; 'lista' devolve { pacotes: [...] }, lidos de um print.
+export async function readLabel(file, cfg, tipo = 'etiqueta') {
+  const [url, headers, body] = request(await toJpegBase64(file, tipo === 'lista' ? 2400 : 1600), tipo, cfg);
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(url, { method: 'POST', headers, body, signal: AbortSignal.timeout(60000) });
     if (res.ok) {

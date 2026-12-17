@@ -164,7 +164,7 @@ export default {
         resp = await fetch(`${base}/v1beta/models/${env.MODELO}:generateContent`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
-          body: geminiBody(img),
+          body: geminiBody(img, corpo.tipo === 'lista' ? 'lista' : 'etiqueta'),
         });
       } catch {
         return erro(503, 'a IA não respondeu');

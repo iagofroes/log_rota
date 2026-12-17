@@ -344,6 +344,92 @@ async function handleFiles(input) {
   status(problems.join(' · '));
 }
 
+// ---------- importar print ----------
+
+// Um print da lista de entregas traz vários pacotes. Nada entra antes de a pessoa conferir.
+async function handlePrints(files) {
+  if (!files.length) return;
+  showTab('organizar');
+  if (!hasAccess()) return status(SERVIDOR ? 'Pra ler o print falta o seu código de acesso.' : 'Pra ler o print falta a chave da IA em Config.', 'bad');
+  const found = [], problems = [];
+  for (const [i, file] of files.entries()) {
+    status(files.length > 1 ? `Lendo print ${i + 1} de ${files.length}...` : 'Lendo o print...');
+    try {
+      const r = await readLabel(file, config(), 'lista');
+      if (!Array.isArray(r.pacotes)) throw new Error('o servidor ainda não sabe ler print, precisa ser atualizado');
+      found.push(...r.pacotes);
+    } catch (e) {
+      problems.push(`print ${i + 1}: ${reason(e)}`);
+    }
+  }
+  // Prints tirados rolando a tela se sobrepõem: o mesmo pacote aparece em dois.
+  const seen = new Set();
+  const items = found.filter(d => {
+    const code = codesOf(d).rastreio;
+    const key = code || [d.rua, d.numero, d.nome].map(norm).join('|');
+    return !seen.has(key) && seen.add(key);
+  });
+  status(problems.join(' · '), problems.length ? 'bad' : 'warn');
+  if (!items.length) return problems.length || status('Não achei nenhum pacote nesse print.');
+  const chosen = await reviewPrint(items);
+  if (!chosen) return status('');
+  let added = 0, repeated = 0;
+  for (const d of chosen) {
+    if (fixExisting(d)) { repeated++; continue; }
+    if (addPackage({ ...d, status: 'pendente', motivo: '' }, !!d.duvida)) added++;
+    else repeated++;
+  }
+  $('#signal').hidden = true;
+  status([
+    added ? `${plural(added, 'pacote adicionado', 'pacotes adicionados')}.` : 'Nenhum pacote novo.',
+    repeated && `${plural(repeated, 'já estava', 'já estavam')} na lista.`,
+    ...problems,
+  ].filter(Boolean).join(' '), problems.length ? 'warn' : 'ok');
+}
+
+function reviewPrint(items) {
+  const dlg = $('#dlg-print');
+  const usable = d => !!(d.rua || d.cep);
+  const rows = items.map(d => {
+    const check = el('input', { type: 'checkbox', checked: usable(d), disabled: !usable(d) });
+    const note = !usable(d) ? 'sem endereço no print, não dá pra adicionar' : d.duvida ? 'cortado ou duvidoso, confira' : '';
+    return el('label', { className: `result pick ${!usable(d) ? 'off' : d.duvida ? 'doubt' : ''}` }, check,
+      el('div', {},
+        el('b', { textContent: usable(d) ? title(addrOf(d)) : '(sem endereço)' }),
+        (d.bairro || d.cep) && el('small', { textContent: [d.bairro, d.cep].filter(Boolean).join(' · ') }),
+        pkgInfo(pkgOf(d)),
+        note && el('small', { className: 'warn-text', textContent: note }),
+      ));
+  });
+  $('#print-list').replaceChildren(...rows);
+  dlg.querySelector('h2').textContent = `Achei ${plural(items.length, 'pacote', 'pacotes')}`;
+  const ok = dlg.querySelector('button[value=ok]');
+  const chosen = () => items.filter((d, i) => rows[i].querySelector('input').checked);
+  const update = () => {
+    const n = chosen().length;
+    ok.disabled = !n;
+    ok.textContent = n ? `Adicionar ${n}` : 'Nada marcado';
+  };
+  $('#print-list').onchange = update;
+  update();
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise(resolve => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok' ? chosen() : null), { once: true }));
+}
+
+// Prints que chegaram pelo menu Compartilhar do Android: o sw.js deixa eles guardados e abre o app.
+async function takeShared() {
+  if (!new URLSearchParams(location.search).has('prints') || !('caches' in window)) return;
+  history.replaceState(null, '', location.pathname);
+  const cache = await caches.open('rotaxe-prints');
+  const files = [];
+  for (const req of await cache.keys()) {
+    files.push(await (await cache.match(req)).blob());
+    await cache.delete(req);
+  }
+  handlePrints(files);
+}
+
 // ---------- fotos aguardando ----------
 
 let working = false;
@@ -1103,6 +1189,7 @@ for (const dlg of document.querySelectorAll('dialog')) {
     if (!startedOutside || !outside(e)) return;
     startedOutside = false;
     if (dlg.id === 'dlg-edit' && editValues() !== editBefore && !confirm('Sair sem salvar o que você escreveu?')) return;
+    if (dlg.id === 'dlg-print' && !confirm('Sair sem adicionar os pacotes desse print?')) return;
     dlg.close('cancel');
   });
 }
@@ -1137,6 +1224,12 @@ setInterval(async () => {
 $('#tabs').onclick = e => e.target.dataset.tab && showTab(e.target.dataset.tab);
 $('#in-camera').onchange = e => handleFiles(e.target);
 $('#in-galeria').onchange = e => handleFiles(e.target);
+$('#in-print').onchange = e => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  handlePrints(files);
+};
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => {});
 $('#btn-manual').onclick = async () => {
   const d = await editDialog({ cidade: 'Salvador', uf: 'BA' });
   if (!d || !(d.rua || d.cep)) return;
@@ -1400,6 +1493,7 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 window.addEventListener('online', runSync);
 renderTaskbar();
 runSync();
+takeShared();
 
 // Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.
 for (const s of state.stops) {

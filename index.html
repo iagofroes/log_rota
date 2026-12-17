@@ -9,6 +9,8 @@
   <meta name="apple-mobile-web-app-title" content="Rotaxé">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/192.png">
 </head>
 <body>
   <header>
@@ -45,6 +47,10 @@
         <label class="btn">
           Galeria
           <input id="in-galeria" type="file" accept="image/*" multiple hidden>
+        </label>
+        <label class="btn">
+          Importar print
+          <input id="in-print" type="file" accept="image/*" multiple hidden>
         </label>
         <button id="btn-manual" class="btn">Digitar</button>
       </div>
@@ -122,6 +128,18 @@
       <div class="row">
         <button value="cancel">Fechar</button>
         <button type="button" id="team-go" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-print">
+    <form method="dialog">
+      <h2></h2>
+      <p class="hint">Confira antes de adicionar. Desmarque o que estiver errado; depois dá pra corrigir em Editar.</p>
+      <div id="print-list"></div>
+      <div class="row">
+        <button value="cancel">Cancelar</button>
+        <button value="ok" class="primary"></button>
       </div>
     </form>
   </dialog>
