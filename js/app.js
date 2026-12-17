@@ -667,22 +667,25 @@ function renderSolo(msg = '') {
   bar.hidden = !solo && !msg;
   bar.querySelector('span').textContent = msg || solo?.text || '';
 }
-function whereAmI() {
-  if (me && watchId != null) {
+async function whereAmI() {
+  // Com o ponto azul ligado, a posição vem dele: pedir outra ao GPS pode ficar esperando até estourar o tempo.
+  for (let i = 0; watchId != null && !fresh && !gpsDenied && i < 40; i++) await new Promise(ok => setTimeout(ok, 250));
+  if (watchId != null) {
+    if (!fresh) return state.start;
     const { lat, lng } = me.dot.getLatLng();
-    return Promise.resolve({ lat, lon: lng });
+    return { lat, lon: lng };
   }
   return new Promise(ok => {
     if (!navigator.geolocation || !isSecureContext) return ok(state.start);
     navigator.geolocation.getCurrentPosition(
       p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }),
       () => ok(state.start),
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 },
+      { enableHighAccuracy: true, timeout: 10000 },
     );
   });
 }
 let soloAsk = 0;
-async function routeToStop(s) {
+async function routeToStop(s, follow = false) {
   const ask = ++soloAsk;
   map.closePopup();
   clearSolo();
@@ -698,9 +701,10 @@ async function routeToStop(s) {
     text: `${title(s.addr)} · ${dist}` + (r.min != null ? ` · ~${Math.max(1, Math.round(r.min))} min` : ' · em linha reta'),
   };
   renderSolo();
-  following = false;
+  following = follow && !!me;
   renderFollow();
-  map.fitBounds(solo.line.getBounds(), { padding: [50, 50], maxZoom: 17 });
+  if (following) map.setView(me.dot.getLatLng(), 17);
+  else map.fitBounds(solo.line.getBounds(), { padding: [50, 50], maxZoom: 17 });
 }
 
 function pinPopup(s, n) {
@@ -719,7 +723,7 @@ function pinPopup(s, n) {
     todo.length === 1 && buttons(todo),
     todo.length > 1 && el('button', { type: 'button', className: 'btn ok', textContent: `Entreguei os ${todo.length} pacotes`, onclick: act(() => deliver(todo)) }),
     isPending(s) && el('button', { type: 'button', className: 'btn primary', textContent: 'Rota até aqui', onclick: () => routeToStop(s) }),
-    isPending(s) && el('a', { className: 'btn', textContent: 'Abrir no Maps', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${encodeURIComponent(destination(s))}` }),
+    isPending(s) && el('a', { className: 'out', textContent: 'Abrir no Google Maps', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${encodeURIComponent(destination(s))}` }),
   );
 }
 
@@ -774,7 +778,8 @@ map.on('click', e => {
 });
 
 // Onde a pessoa está agora. O GPS só fica ligado com o mapa na tela, para não gastar bateria.
-let watchId = null, me = null, following = false, gpsDenied = false;
+// fresh: a posição em `me` chegou desde que o GPS foi ligado. Antes disso ela é de onde a pessoa estava.
+let watchId = null, me = null, fresh = false, following = false, gpsDenied = false;
 const followBtn = el('button', { type: 'button', className: 'follow' });
 L.DomEvent.disableClickPropagation(followBtn);
 const followControl = L.control({ position: 'bottomright' });
@@ -797,6 +802,7 @@ map.on('dragstart', () => { following = false; renderFollow(); });
 function onPosition({ coords }) {
   const at = [coords.latitude, coords.longitude];
   gpsDenied = false;
+  fresh = true;
   if (me) {
     me.dot.setLatLng(at);
     me.area.setLatLng(at).setRadius(coords.accuracy);
@@ -823,6 +829,7 @@ function syncWatch() {
   } else if (!want && watchId != null) {
     navigator.geolocation.clearWatch(watchId);
     watchId = null;
+    fresh = false;
   }
 }
 document.addEventListener('visibilitychange', syncWatch);
@@ -932,10 +939,21 @@ function routeLinks(stops) {
 function navLinks(s) {
   const manual = s.precision === 'manual';
   const q = encodeURIComponent(destination(s));
-  return el('div', { className: 'row' },
-    el('a', { className: 'btn', textContent: 'Ir pra próxima casa', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${q}` }),
-    // O Waze não tem navegação a pé.
-    state.mode !== 'pe' && el('a', { className: 'btn', textContent: 'Waze', target: '_blank', rel: 'noopener', href: `https://waze.com/ul?${manual ? 'll' : 'q'}=${q}&navigate=yes` }),
+  return el('div', { className: 'nav' },
+    el('button', { type: 'button', className: 'btn primary wide', textContent: 'Ir pra próxima casa', onclick: () => {
+      fullMap(true);
+      if (s.lat != null) routeToStop(s, true);
+      else renderSolo('Essa casa está sem posição no mapa. Confira o endereço em Editar.');
+    } }),
+    // Os apps de fora ficam como reserva.
+    el('details', { className: 'outros-apps' },
+      el('summary', { textContent: 'Abrir em outro app' }),
+      el('div', { className: 'row' },
+        el('a', { className: 'btn', textContent: 'Google Maps', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${q}` }),
+        // O Waze não tem navegação a pé.
+        state.mode !== 'pe' && el('a', { className: 'btn', textContent: 'Waze', target: '_blank', rel: 'noopener', href: `https://waze.com/ul?${manual ? 'll' : 'q'}=${q}&navigate=yes` }),
+      ),
+    ),
   );
 }
 
@@ -1220,7 +1238,7 @@ function renderDelivery() {
   }
   card.append(badges(s), navLinks(s));
   const bagLeft = pending.filter(o => unitOf(o) === unit);
-  if (bagLeft.length > 1) card.append(routeLinks(bagLeft));
+  if (bagLeft.length > 1) card.querySelector('.outros-apps').append(routeLinks(bagLeft));
   if (pending.length > 1) {
     card.append(el('button', { className: 'link', textContent: 'Pular por agora (vai pro fim da fila)', onclick: () => {
       state.stops = [...state.stops.filter(o => o !== s), s];
@@ -1516,23 +1534,15 @@ $('#btn-pick').onclick = () => {
   status('Toque no mapa onde a rota começa.');
 };
 
-$('#btn-route').onclick = () => {
+$('#btn-route').onclick = async () => {
   if (state.start?.manual || !navigator.geolocation || !isSecureContext) return generateRoute();
-  // Com o ponto azul na tela a posição já é conhecida; pedir outra ao GPS pode ficar esperando até estourar o tempo.
-  if (watchId != null && me) {
-    const { lat, lng } = me.dot.getLatLng();
-    setStart(lat, lng);
-    return generateRoute();
-  }
   const btn = $('#btn-route');
   btn.disabled = true;
   status('Pegando sua localização...');
-  const go = () => { btn.disabled = false; generateRoute(); };
-  navigator.geolocation.getCurrentPosition(
-    p => { setStart(p.coords.latitude, p.coords.longitude); go(); },
-    go,
-    { enableHighAccuracy: true, timeout: 10000 },
-  );
+  const from = await whereAmI();
+  btn.disabled = false;
+  if (from && from !== state.start) setStart(from.lat, from.lon);
+  generateRoute();
 };
 $('#btn-reset-map').onclick = resetMap;
 
