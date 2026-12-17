@@ -2,6 +2,7 @@
 // memória de CEPs já vistos e fila de fotos esperando leitura.
 
 import { atual } from './tarefas.js';
+import { SERVIDOR } from './config.js';
 
 const plain = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const words = s => plain(s).replace(/[^a-z0-9]+/g, ' ').trim();
@@ -61,6 +62,42 @@ export function learn(addr, confirmed) {
   if (mem[cep]?.confirmed && !confirmed) return;
   mem[cep] = { rua: addr.rua, bairro: addr.bairro || '', cidade: addr.cidade || '', uf: addr.uf || '', confirmed };
   localStorage.setItem(MEMORY, JSON.stringify(mem));
+  if (!confirmed) return;
+  localStorage.setItem(OUTBOX, JSON.stringify({ ...outbox(), [cep]: mem[cep] }));
+  syncCeps();
+}
+
+// O que foi conferido aqui sobe para o servidor, e o que os colegas conferiram desce.
+const OUTBOX = 'logrota.ceps.enviar';
+const outbox = () => {
+  try { return JSON.parse(localStorage.getItem(OUTBOX)) || {}; } catch { return {}; }
+};
+let syncingCeps = false;
+export async function syncCeps() {
+  const codigo = localStorage.getItem('logrota.codigo');
+  if (!SERVIDOR || !codigo || !navigator.onLine || syncingCeps) return;
+  syncingCeps = true;
+  const sent = outbox();
+  try {
+    const res = await fetch(SERVIDOR + '/v1/ceps', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Codigo': codigo },
+      body: JSON.stringify({ novos: Object.entries(sent).map(([cep, { rua, bairro, cidade, uf }]) => ({ cep, rua, bairro, cidade, uf })) }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return;
+    const { ceps } = await res.json();
+    const waiting = outbox(), mem = loadMemory();
+    // Só sai da fila o que foi enviado e não mudou enquanto a resposta vinha.
+    for (const [cep, v] of Object.entries(sent)) if (JSON.stringify(waiting[cep]) === JSON.stringify(v)) delete waiting[cep];
+    for (const { cep, ...addr } of ceps) if (!waiting[cep]) mem[cep] = { ...addr, confirmed: true };
+    localStorage.setItem(MEMORY, JSON.stringify(mem));
+    localStorage.setItem(OUTBOX, JSON.stringify(waiting));
+  } catch {
+    // Sem sinal ou servidor fora: tenta de novo na próxima vez.
+  } finally {
+    syncingCeps = false;
+  }
 }
 
 export async function lookupCep(cep) {
@@ -114,11 +151,46 @@ function findNumber(text, rua) {
   return m ? m[1] : '';
 }
 
-// Procura no texto uma rua que o app já conhece.
-function findKnownStreet(text) {
-  const t = ` ${words(text)} `;
-  const hits = Object.entries(loadMemory()).filter(([, a]) => t.includes(` ${words(a.rua)} `));
-  if (!hits.length) return null;
+// Trocas comuns do OCR entre número e letra.
+const OCR = { 0: 'o', 1: 'l', i: 'l', 5: 's', 8: 'b' };
+const loose = w => w.replace(/[01i58]/g, c => OCR[c]);
+
+function distance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1]));
+    row = next;
+  }
+  return row[b.length];
+}
+
+// Quantas letras separam a rua do trecho mais parecido do texto. Infinity se não é ela.
+// Palavra curta ou com número tem de bater exata: "Caminho 5" não é "Caminho 6", nem "Cajazeiras V" é "Cajazeiras X".
+export function streetDistance(text, rua) {
+  const target = words(rua).split(' ');
+  const found = words(text).split(' ');
+  const budget = Math.min(3, Math.floor(target.join('').length / 6));
+  let best = Infinity;
+  for (let i = 0; i + target.length <= found.length; i++) {
+    let total = 0;
+    for (let k = 0; k < target.length && total <= budget; k++) {
+      const a = target[k], b = found[i + k];
+      if (a === b) continue;
+      if (a.length <= 3 || /^\d+$/.test(a)) { total = Infinity; break; }
+      total += distance(loose(a), loose(b)) || .5;
+    }
+    if (total <= budget && total < best) best = total;
+  }
+  return best;
+}
+
+// Procura no texto uma rua que o app já conhece, aceitando pequenos erros de leitura.
+export function findKnownStreet(text) {
+  const scored = Object.entries(loadMemory()).map(e => [e, streetDistance(text, e[1].rua)]);
+  const best = Math.min(...scored.map(x => x[1]));
+  if (best === Infinity) return null;
+  const hits = scored.filter(x => x[1] === best).map(x => x[0]);
   const ruas = new Set(hits.map(([, a]) => words(a.rua)));
   if (ruas.size > 1) return null;
   const { confirmed, ...addr } = hits[0][1];

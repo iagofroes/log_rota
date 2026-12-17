@@ -6,7 +6,7 @@ import { confirmar, perguntar } from './aviso.js';
 import * as tarefas from './tarefas.js';
 import { eu, criarSala, sincronizar } from './equipe.js';
 import { divide, place, describe } from './trechos.js';
-import { queue, learn, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
+import { queue, learn, syncCeps, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
 
 const $ = sel => document.querySelector(sel);
 const STORE = tarefas.STORE;
@@ -1763,6 +1763,9 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 window.addEventListener('online', runSync);
 renderTaskbar();
 runSync();
+syncCeps();
+window.addEventListener('online', syncCeps);
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && syncCeps());
 takeShared();
 
 // Dados salvos pela versão anterior tinham "done" na parada e nenhum status no pacote.

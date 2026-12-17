@@ -11,10 +11,26 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fundo); color: var(--texto); }
-header { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--branco); }
+header {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: calc(12px + env(safe-area-inset-top)) 14px 14px; color: var(--branco);
+  background:
+    radial-gradient(120% 140% at 90% -20%, #1b6fe055, transparent 60%),
+    linear-gradient(#ffffff08 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(90deg, #ffffff08 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(135deg, #0a1a33, #0b3b7a);
+}
+/* Fio nas cores da Bahia fechando o cabeçalho. */
+header::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--bahia-azul) 0 33%, #fff 33% 66%, var(--bahia-vermelho) 66%); }
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand .mark { flex: none; width: 38px; height: 38px; padding: 5px; border-radius: 12px; background: #ffffff12; border: 1px solid #ffffff22; box-shadow: 0 0 18px #3b8cff40; }
 header h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.02em; line-height: 1; }
-header h1 .r { color: var(--bahia-azul); }
-header h1 .x { color: var(--bahia-vermelho); }
+header h1 .r { color: var(--branco); }
+header h1 .x { color: #ff4a50; text-shadow: 0 0 16px #d7141a99; }
+header .ghost { min-height: 38px; display: inline-flex; align-items: center; border-radius: 999px; padding: 6px 14px; background: #ffffff12; border-color: #ffffff26; color: var(--branco); backdrop-filter: blur(6px); }
+header .ghost.icon { width: 38px; padding: 0; justify-content: center; }
+header .ghost.icon svg { width: 20px; height: 20px; transition: transform .35s ease; }
+header .ghost.icon:hover svg, header .ghost.icon:active svg { transform: rotate(60deg); }
 #tabs { display: flex; position: sticky; top: 0; z-index: 10; background: var(--branco); border-bottom: 1px solid var(--linha); }
 #tabs button { flex: 1; border: 0; border-bottom: 3px solid transparent; border-radius: 0; padding: 12px 4px 9px; font-size: 14px; color: var(--cinza); }
 #tabs button.on { border-bottom-color: var(--azul); color: var(--azul); font-weight: 600; }
