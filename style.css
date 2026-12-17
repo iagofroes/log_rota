@@ -231,9 +231,8 @@ input[type=checkbox] { accent-color: var(--azul); }
 #solo span { flex: 1; }
 .me { border-radius: 50%; background: #1a73e8; border: 3px solid var(--branco); box-shadow: 0 0 0 1px #1a73e855, 0 1px 4px #0007; transition: transform .6s linear; }
 .leaflet-zoom-anim .me { transition: none; }
-.follow, .map-btn { padding: 9px 12px; font-size: 13px; font-weight: 600; background: var(--branco); color: var(--azul); box-shadow: 0 1px 4px #0003; }
+.follow { padding: 9px 12px; font-size: 13px; font-weight: 600; background: var(--branco); color: var(--azul); box-shadow: 0 1px 4px #0003; }
 .follow.on { background: var(--azul); border-color: var(--azul); color: var(--branco); }
-#map.satelite .leaflet-tile-pane { filter: none; }
 #full-modes { margin: 0; }
 #full-modes button { min-height: 42px; }
 

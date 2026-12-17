@@ -612,36 +612,9 @@ async function removePackage(stop, pkg) {
 // ---------- mapa ----------
 
 const map = L.map('map').setView([-12.905, -38.42], 12);
-const esri = (layer, props = {}) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${layer}/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, maxNativeZoom: 18, ...props });
-const bases = {
-  Ruas: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }),
-  // Foto de cima, com os nomes das ruas por cima dela.
-  'Satélite': L.layerGroup([
-    esri('World_Imagery', { attribution: '&copy; Esri, Maxar, Earthstar Geographics' }),
-    esri('Reference/World_Transportation'),
-    esri('Reference/World_Boundaries_and_Places'),
-  ]),
-};
-let base = localStorage.getItem('logrota.mapa') === 'Satélite' ? 'Satélite' : 'Ruas';
-bases[base].addTo(map);
-const baseBtn = L.DomUtil.create('button', 'map-btn base');
-baseBtn.type = 'button';
-const renderBase = () => {
-  baseBtn.textContent = base === 'Ruas' ? 'Satélite' : 'Ruas';
-  $('#map').classList.toggle('satelite', base !== 'Ruas');
-};
-L.DomEvent.disableClickPropagation(baseBtn);
-baseBtn.onclick = () => {
-  bases[base].remove();
-  base = base === 'Ruas' ? 'Satélite' : 'Ruas';
-  bases[base].addTo(map);
-  localStorage.setItem('logrota.mapa', base);
-  renderBase();
-};
-const baseControl = L.control({ position: 'topright' });
-baseControl.onAdd = () => baseBtn;
-baseControl.addTo(map);
-renderBase();
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '&copy; OpenStreetMap',
+}).addTo(map);
 const layer = L.layerGroup().addTo(map);
 let line = null;
 let picking = false;
