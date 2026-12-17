@@ -1628,6 +1628,10 @@ function openConfig() {
   $('#dlg-config').showModal();
 }
 $('#btn-config').onclick = openConfig;
+$('#btn-ajuda').onclick = () => {
+  $('#dlg-ajuda').showModal();
+  $('#dlg-ajuda').scrollTop = 0;
+};
 $('#dlg-config').addEventListener('close', () => {
   if ($('#dlg-config').returnValue !== 'ok') return;
   localStorage.setItem('logrota.key', $('#cfg-key').value.trim());

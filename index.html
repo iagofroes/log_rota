@@ -15,7 +15,10 @@
 <body>
   <header>
     <h1><span class="r">Rota</span><span class="x">xé</span></h1>
-    <button id="btn-config" class="ghost">Config</button>
+    <div class="head-btns">
+      <button id="btn-ajuda" class="ghost">Ajuda</button>
+      <button id="btn-config" class="ghost">Config</button>
+    </div>
   </header>
 
   <div class="taskbar">
@@ -151,6 +154,91 @@
       <div class="row">
         <button value="cancel">Cancelar</button>
         <button value="ok" class="primary"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-ajuda" class="ajuda">
+    <form method="dialog">
+      <h2>Como usar o Rotaxé</h2>
+      <p class="hint">São 3 passos: <b>organizar</b> os pacotes, <b>entregar</b> e conferir o <b>resumo</b>. Toque no que você quer saber.</p>
+
+      <h3>No dia a dia</h3>
+      <details><summary>1. Colocar os pacotes no app</summary>
+        <ol>
+          <li>Na aba <b>Organizar</b>, toque em <b>Tirar foto</b> e fotografe a etiqueta</li>
+          <li>O app lê o endereço e diz em qual grupo o pacote vai (A, B, C). Cada letra é uma rua</li>
+          <li>Ponha o pacote no monte dessa letra e tire a foto do próximo</li>
+        </ol>
+        <p>Se a foto não ler, tem o <b>Digitar</b>. Comece pelo CEP, que a rua vem sozinha.</p>
+      </details>
+      <details><summary>2. Separar as sacolas</summary>
+        <p>Acabou de ler tudo? Toque em <b>Terminei de ler: dividir ruas longas</b>. Rua com muito pacote vira B1, B2... Beco e caminho viram uma sacola à parte.</p>
+        <p>Toque na rua pra ver o que vai em cada sacola.</p>
+      </details>
+      <details><summary>3. Fazer a rota</summary>
+        <ol>
+          <li>Vá na aba <b>Entregar</b> e toque em <b>Gerar melhor rota</b></li>
+          <li>Na primeira vez o celular pergunta da localização: toque em <b>Permitir</b></li>
+          <li>O app mostra a primeira casa, qual sacola pegar e as próximas na ordem</li>
+        </ol>
+      </details>
+      <details><summary>4. Entregar</summary>
+        <ol>
+          <li>Toque em <b>Ir pra próxima casa</b>. Abre o mapa com o caminho. O ponto azul é você</li>
+          <li>Chegou, toque no ponto da casa. Aparece o nome, o código e o complemento</li>
+          <li>Toque em <b>Entregue</b> ou em <b>Não entregue</b>. Tocou errado, tem o <b>Desfazer</b></li>
+        </ol>
+      </details>
+      <details><summary>5. Fim do dia</summary>
+        <p>Na aba <b>Resumo</b> tem o que foi entregue e o que não foi. Dá pra marcar os que voltam pra rua em <b>Reorganizar e entregar de novo</b> e copiar o resumo pro WhatsApp.</p>
+        <p>Só toque em <b>Encerrar o dia</b> quando acabou mesmo: ele apaga os pacotes.</p>
+      </details>
+
+      <h3>Outras coisas</h3>
+      <details><summary>Trabalhar com um colega</summary>
+        <ol>
+          <li>Toque em <b>Trabalhar junto</b>, escreva seu nome e mande o link pro colega</li>
+          <li>Cada um abre a rua e toca em <b>Pegar sacola</b> nas que vai levar</li>
+          <li>Na aba Entregar aparece só o que você pegou</li>
+        </ol>
+        <p>O colega precisa ter o acesso dele ao app. Se alguém pegou a sacola errada, no fim da lista tem <b>Pegar pra mim</b>.</p>
+      </details>
+      <details><summary>Duas rotas no mesmo dia</summary>
+        <p>Toque no nome da tarefa, em cima, e crie outra. Cada tarefa tem os pacotes e a rota dela.</p>
+      </details>
+      <details><summary>Achar um pacote</summary>
+        <p>Use a busca: escreva o nome da pessoa ou os últimos números do código. O app diz em qual sacola está.</p>
+      </details>
+      <details><summary>Usar um print do app da transportadora</summary>
+        <p>Tire print da lista de entregas e toque em <b>Importar print</b>. Confira o que o app achou antes de adicionar.</p>
+      </details>
+
+      <h3>Deu problema</h3>
+      <details><summary>A foto não leu</summary>
+        <p>Ela fica guardada, não se perde. Você pode esperar, tocar em <b>Tentar com IA</b>, ou em <b>Ler sem IA</b> e conferir o endereço. Foto boa: de perto, com luz e sem reflexo do plástico.</p>
+      </details>
+      <details><summary>O endereço veio errado</summary>
+        <p>Na aba Organizar, abra a rua e toque em <b>Editar</b> no pacote.</p>
+      </details>
+      <details><summary>Estou sem internet</summary>
+        <p>Continue marcando o que entregou, fica salvo no celular. As fotos são lidas quando o sinal voltar. O mapa e a rota precisam de internet.</p>
+      </details>
+      <details><summary>Não aparece onde eu estou</summary>
+        <p>Veja se o GPS do celular está ligado e se você permitiu a localização. No Chrome: cadeado ao lado do endereço, Permissões, Localização.</p>
+      </details>
+      <details><summary>Diz que falta o código de acesso</summary>
+        <p>Abra de novo o link que te mandaram, no <b>Chrome</b> (iPhone: <b>Safari</b>). Por dentro do WhatsApp não salva. Se não achar o link, peça um novo.</p>
+      </details>
+      <details><summary>Diz que cheguei no limite de fotos</summary>
+        <p>Peça pra aumentarem o seu limite. Até lá, dá pra seguir com <b>Digitar</b> ou <b>Ler sem IA</b>.</p>
+      </details>
+      <details><summary>O app travou</summary>
+        <p>Feche e abra de novo, os pacotes continuam lá. <b>Nunca limpe os dados do navegador</b>: aí os pacotes do dia somem.</p>
+      </details>
+
+      <div class="row">
+        <button class="primary">Entendi</button>
       </div>
     </form>
   </dialog>

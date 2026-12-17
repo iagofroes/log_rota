@@ -38,6 +38,28 @@ async function igual(a, b) {
   for (let i = 0; i < x.length; i++) dif |= x.charCodeAt(i) ^ y.charCodeAt(i);
   return dif === 0;
 }
+const novoCodigo = () => aleatorio(18);
+
+// Faz um pedido mínimo à IA para o admin saber se ela está respondendo. Só devolve a categoria do problema.
+async function testarIA(env) {
+  if (!env.GEMINI_KEY) return 'sem-chave';
+  const base = env.GEMINI_URL || 'https://generativelanguage.googleapis.com';
+  try {
+    const r = await fetch(`${base}/v1beta/models/${env.MODELO}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'Responda só: ok' }] }] }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (r.ok) return 'ok';
+    if (r.status === 429) return 'ocupada';
+    if (r.status === 404) return 'modelo';
+    return r.status >= 500 ? 'fora' : 'chave';
+  } catch {
+    return 'fora';
+  }
+}
+
 const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bahia' }).format(new Date());
 
 export class Dados extends DurableObject {
@@ -117,6 +139,12 @@ export class Dados extends DurableObject {
   }
   apagar(id) {
     this.sql.exec('DELETE FROM codigos WHERE id = ?', id);
+  }
+  mudarLimite(id, limite) {
+    return this.sql.exec('UPDATE codigos SET limite = ? WHERE id = ? RETURNING id', limite, id).toArray().length > 0;
+  }
+  trocar(id, h) {
+    return this.sql.exec('UPDATE codigos SET hash = ? WHERE id = ? RETURNING id', h, id).toArray().length > 0;
   }
 }
 
@@ -213,15 +241,25 @@ export default {
         const nome = String(corpo?.nome ?? '').trim().slice(0, 60);
         const limite = Math.trunc(corpo?.limite);
         if (!nome || !(limite >= 1 && limite <= 5000)) return erro(400, 'informe o nome e um limite entre 1 e 5000');
-        const codigo = [...crypto.getRandomValues(new Uint8Array(18))].map(x => x.toString(16).padStart(2, '0')).join('');
+        const codigo = novoCodigo();
         await dados.criar(nome, await hash(codigo), limite);
         // O código só aparece nesta resposta. No banco fica o hash.
         return json({ codigo });
       }
-      const m = pathname.match(/^\/admin\/codigos\/(\d+)$/);
-      if (m && req.method === 'DELETE') {
+      if (pathname === '/admin/ia' && req.method === 'GET') return json({ ia: await testarIA(env) });
+      const m = pathname.match(/^\/admin\/codigos\/(\d+)(\/link)?$/);
+      if (m && !m[2] && req.method === 'DELETE') {
         await dados.apagar(+m[1]);
         return json({ ok: true });
+      }
+      if (m && !m[2] && req.method === 'POST') {
+        const limite = Math.trunc((await req.json().catch(() => null))?.limite);
+        if (!(limite >= 1 && limite <= 5000)) return erro(400, 'informe um limite entre 1 e 5000');
+        return (await dados.mudarLimite(+m[1], limite)) ? json({ ok: true }) : erro(404, 'esse acesso não existe mais');
+      }
+      if (m && m[2] && req.method === 'POST') {
+        const codigo = novoCodigo();
+        return (await dados.trocar(+m[1], await hash(codigo))) ? json({ codigo }) : erro(404, 'esse acesso não existe mais');
       }
     }
     return erro(404, 'não encontrado');

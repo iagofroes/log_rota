@@ -1,7 +1,7 @@
-// Painel de admin: cria e cancela códigos de acesso e roda os testes de segurança.
+// Painel de admin, pensado para dar suporte pelo celular: acessos, limites, links e estado da IA.
 // A senha fica só na memória desta aba. Quem valida é sempre o servidor.
 import { SERVIDOR } from './config.js';
-import { confirmar } from './aviso.js';
+import { confirmar, perguntar } from './aviso.js';
 
 const $ = s => document.querySelector(s);
 let senha = '';
@@ -29,6 +29,51 @@ async function api(path, { method = 'GET', body, admin = senha, headers = {} } =
   return { status: res.status, dados: await res.json().catch(() => null) };
 }
 
+function mostrarLink(codigo, nome) {
+  // O código vai depois do #: essa parte do endereço não é enviada a servidor nenhum ao abrir o link.
+  const link = new URL(`./#codigo=${codigo}`, location.href).href;
+  $('#link').value = link;
+  const texto = `Oi ${nome}! Esse é o seu acesso ao Rotaxé, não passa pra ninguém.\n\n1. Segura no link e abre no Chrome (iPhone: Safari). Por dentro do WhatsApp não salva.\n2. Quando pedir a localização, toca em Permitir.\n3. Qualquer dúvida, tem o botão Ajuda no app.\n\n${link}`;
+  $('#whatsapp').href = `https://wa.me/?text=${encodeURIComponent(texto)}`;
+  $('#novo').hidden = false;
+  $('#novo').scrollIntoView({ block: 'center' });
+}
+
+// Uma ação num acesso. Servidor de antes dessas funções responde "não encontrado".
+async function acao(path, body) {
+  try {
+    const r = await api(path, { method: 'POST', body });
+    if (r.status === 200) return r.dados;
+    status(r.status === 404 && r.dados?.erro === 'não encontrado' ? 'O servidor é de uma versão antiga e não sabe fazer isso. Publique o servidor de novo.' : r.dados?.erro ?? `erro ${r.status}`, 'bad');
+  } catch {
+    status('Não consegui falar com o servidor. Confira a internet.', 'bad');
+  }
+  return null;
+}
+
+const IA = {
+  ok: ['ok', 'A IA está funcionando. Se alguém não consegue ler foto, o problema é o acesso ou o limite dessa pessoa.'],
+  ocupada: ['warn', 'A IA está no limite de pedidos agora. Espere alguns minutos. Enquanto isso eles usam Ler sem IA ou Digitar.'],
+  chave: ['bad', 'O Google recusou a sua chave. Troque a GEMINI_KEY no Cloudflare (passo a passo logo abaixo).'],
+  'sem-chave': ['bad', 'Não tem chave cadastrada no servidor. Cadastre a GEMINI_KEY no Cloudflare.'],
+  modelo: ['bad', 'O modelo de IA configurado não existe mais. Essa precisa do notebook: MODELO em servidor/wrangler.toml.'],
+  fora: ['warn', 'A IA do Google não respondeu agora. Teste de novo em alguns minutos.'],
+};
+$('#testar-ia').onclick = async () => {
+  const b = $('#testar-ia'), box = $('#ia');
+  b.disabled = true;
+  box.replaceChildren(el('p', { className: 'alert-box warn', textContent: 'Perguntando pra IA...' }));
+  let tipo = 'bad', texto;
+  try {
+    const r = await api('/admin/ia');
+    [tipo, texto] = IA[r.dados?.ia] ?? ['bad', r.status === 404 ? 'O servidor é de uma versão antiga e não sabe fazer esse teste. Publique o servidor de novo.' : r.dados?.erro ?? `erro ${r.status}`];
+  } catch {
+    texto = 'Não consegui falar com o servidor. Confira a internet.';
+  }
+  box.replaceChildren(el('p', { className: `alert-box ${tipo}`, textContent: texto }));
+  b.disabled = false;
+};
+
 async function listar() {
   const { status: s, dados } = await api('/admin/codigos');
   if (s !== 200) throw new Error(dados?.erro ?? `erro ${s}`);
@@ -45,6 +90,20 @@ async function listar() {
           textContent: `${c.hoje} de ${c.limite} fotos hoje`,
         }),
       ),
+      el('button', { textContent: 'Mudar limite', onclick: async () => {
+        const v = await perguntar(`Quantas fotos por dia para ${c.nome}?`, String(c.limite));
+        if (v === null) return;
+        if (!await acao(`/admin/codigos/${c.id}`, { limite: +v })) return;
+        status(`${c.nome} agora pode ler ${+v} fotos por dia.`, 'ok');
+        listar();
+      } }),
+      el('button', { textContent: 'Link novo', onclick: async () => {
+        if (!await confirmar(`O link atual de ${c.nome} para de funcionar e eu gero outro pra você mandar.`, 'Gerar link novo')) return;
+        const r = await acao(`/admin/codigos/${c.id}/link`);
+        if (!r) return;
+        status('');
+        mostrarLink(r.codigo, c.nome);
+      } }),
       el('button', { className: 'no', textContent: 'Cancelar acesso', onclick: async () => {
         if (!await confirmar(`${c.nome} vai parar de conseguir ler fotos com a IA.`, 'Cancelar o acesso')) return;
         const r = await api(`/admin/codigos/${c.id}`, { method: 'DELETE' });
@@ -77,9 +136,7 @@ $('#form-novo').onsubmit = async e => {
   const r = await api('/admin/codigos', { method: 'POST', body: { nome: $('#nome').value, limite: +$('#limite').value } });
   if (r.status !== 200) return status(r.dados?.erro ?? `erro ${r.status}`, 'bad');
   status('');
-  // O código vai depois do #: essa parte do endereço não é enviada a servidor nenhum ao abrir o link.
-  $('#link').value = new URL(`./#codigo=${r.dados.codigo}`, location.href).href;
-  $('#novo').hidden = false;
+  mostrarLink(r.dados.codigo, $('#nome').value.trim());
   $('#nome').value = '';
   listar();
 };

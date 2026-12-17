@@ -19,13 +19,18 @@
       <h2>Painel de admin</h2>
       <form id="form-entrar">
         <label>Senha de admin
-          <input id="senha" type="password" autocomplete="off">
+          <input id="senha" type="password" autocomplete="current-password">
         </label>
         <button class="primary wide">Entrar</button>
       </form>
     </section>
 
     <div id="painel" hidden>
+      <section>
+        <h2>A IA está funcionando?</h2>
+        <button id="testar-ia" class="primary wide">Testar agora</button>
+        <div id="ia" class="checks"></div>
+      </section>
       <section>
         <h2>Dar acesso a uma pessoa</h2>
         <form id="form-novo">
@@ -34,14 +39,47 @@
           <button class="primary wide">Criar acesso</button>
         </form>
         <div id="novo" hidden>
-          <p class="alert-box ok">Acesso criado. Mande este link só pra essa pessoa. Ele não vai aparecer de novo.</p>
+          <p class="alert-box ok">Link pronto. Mande só pra essa pessoa. Ele não vai aparecer de novo.</p>
           <textarea id="link" rows="3" readonly></textarea>
+          <a id="whatsapp" class="btn primary wide" target="_blank" rel="noopener">Mandar no WhatsApp</a>
           <button id="copiar" class="wide">Copiar link</button>
         </div>
       </section>
       <section>
         <h2>Quem tem acesso</h2>
         <div id="lista"></div>
+      </section>
+      <section class="socorro">
+        <h2>Me ligaram, e agora?</h2>
+        <details><summary>Não lê as fotos</summary>
+          <p>Toque em <b>Testar agora</b> lá em cima.</p>
+          <p><b>IA funcionando:</b> o problema é só dessa pessoa. Veja na lista se ela bateu o limite (Mudar limite). Se não bateu, mande um Link novo.</p>
+          <p><b>IA com problema:</b> é pra todo mundo. Faça o que o aviso disser. Enquanto isso eles seguem com Ler sem IA ou Digitar.</p>
+        </details>
+        <details><summary>Aparece código de acesso inválido ou falta o código</summary>
+          <p>Toque em <b>Link novo</b> no nome da pessoa e mande pelo WhatsApp. Peça pra ela abrir no Chrome ou no Safari, e não por dentro do WhatsApp.</p>
+        </details>
+        <details><summary>Chegou no limite de fotos de hoje</summary>
+          <p><b>Mudar limite</b> no nome da pessoa. Vale na hora. Se a mensagem diz que o <b>app</b> chegou no limite, é a soma de todo mundo: esse se muda em LIMITE_GERAL, no Cloudflare.</p>
+        </details>
+        <details><summary>Perdeu o celular ou saiu da equipe</summary>
+          <p><b>Cancelar acesso</b>. Para de funcionar na hora, sem mexer no acesso dos outros.</p>
+        </details>
+        <details><summary>Preciso trocar a chave da IA sem o notebook</summary>
+          <ol>
+            <li>Crie a chave em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a></li>
+            <li>Abra <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a> e entre em Workers e Pages, depois rotaxe</li>
+            <li>Settings, Variables and Secrets, GEMINI_KEY, editar</li>
+            <li>Cole a chave nova e toque em Deploy</li>
+            <li>Volte aqui e toque em Testar agora. Só apague a chave antiga depois que der verde</li>
+          </ol>
+        </details>
+        <details><summary>Não aparece a localização dele</summary>
+          <p>Ele negou a permissão. No Chrome: cadeado ao lado do endereço, Permissões, Localização, Permitir. No iPhone: Ajustes, Apps, Safari, Localização, Permitir. E o GPS do celular precisa estar ligado.</p>
+        </details>
+        <details><summary>O app está estranho ou não apareceu uma novidade</summary>
+          <p>Peça pra fechar a aba e abrir de novo. <b>Não peça pra limpar os dados do navegador</b>: os pacotes do dia ficam salvos ali e sumiriam.</p>
+        </details>
       </section>
     </div>
 

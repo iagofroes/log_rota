@@ -268,6 +268,18 @@ dialog { overscroll-behavior: contain; }
 
 /* painel de admin */
 .admin main { padding-bottom: 40px; }
+.admin .item { flex-wrap: wrap; }
+.admin .item div { flex-basis: 100%; }
+.admin .item button { flex: 1; min-height: 42px; padding: 6px 4px; font-size: 13px; }
+.admin #whatsapp { display: block; margin: 8px 0; text-align: center; }
+.admin .socorro a { color: var(--azul); }
+.head-btns { display: flex; gap: 6px; }
+.ajuda h3 { margin: 18px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--cinza); }
+.ajuda details, .socorro details { border-top: 1px solid var(--linha); }
+.ajuda summary, .socorro summary { padding: 12px 0; font-size: 15px; font-weight: 600; cursor: pointer; }
+.ajuda details p, .ajuda details ol, .socorro details p, .socorro details ol { margin: 0 0 12px; font-size: 14px; line-height: 1.5; }
+.ajuda details ol, .socorro details ol { padding-left: 20px; }
+.ajuda .row { position: sticky; bottom: -16px; padding: 10px 0; background: var(--branco); }
 .admin section { margin-top: 16px; padding: 14px; background: var(--branco); border: 1px solid var(--linha); border-radius: var(--raio); }
 .admin h2 { margin: 0 0 10px; font-size: 16px; }
 .admin label { display: grid; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--cinza); }
