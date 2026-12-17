@@ -39,6 +39,22 @@
         <div id="ia" class="checks"></div>
       </section>
       <section>
+        <h2>Limite de fotos por dia, somando todo mundo</h2>
+        <p id="geral" class="hint"></p>
+        <button id="mudar-geral" class="wide">Mudar o limite geral</button>
+      </section>
+      <section>
+        <h2>Chave da IA (Gemini)</h2>
+        <p id="chave-atual" class="hint"></p>
+        <form id="form-chave">
+          <label>Chave nova
+            <input id="chave" type="password" autocomplete="off" placeholder="cole a chave aqui">
+          </label>
+          <button class="primary wide">Testar e salvar</button>
+        </form>
+        <button id="chave-cloudflare" class="link" hidden>Voltar a usar a chave cadastrada no Cloudflare</button>
+      </section>
+      <section>
         <h2>Dar acesso a uma pessoa</h2>
         <form id="form-novo">
           <label>Nome <input id="nome" placeholder="ex.: João" maxlength="60"></label>
@@ -67,18 +83,16 @@
           <p>Toque em <b>Link novo</b> no nome da pessoa e mande pelo WhatsApp. Peça pra ela abrir no Chrome ou no Safari, e não por dentro do WhatsApp.</p>
         </details>
         <details><summary>Chegou no limite de fotos de hoje</summary>
-          <p><b>Mudar limite</b> no nome da pessoa. Vale na hora. Se a mensagem diz que o <b>app</b> chegou no limite, é a soma de todo mundo: esse se muda em LIMITE_GERAL, no Cloudflare.</p>
+          <p><b>Mudar limite</b> no nome da pessoa. Vale na hora. Se a mensagem diz que o <b>app</b> chegou no limite, é a soma de todo mundo: esse se muda em <b>Mudar o limite geral</b>, aqui em cima.</p>
         </details>
         <details><summary>Perdeu o celular ou saiu da equipe</summary>
           <p><b>Cancelar acesso</b>. Para de funcionar na hora, sem mexer no acesso dos outros.</p>
         </details>
-        <details><summary>Preciso trocar a chave da IA sem o notebook</summary>
+        <details><summary>Preciso trocar a chave da IA</summary>
           <ol>
             <li>Crie a chave em <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a></li>
-            <li>Abra <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a> e entre em Workers e Pages, depois rotaxe</li>
-            <li>Settings, Variables and Secrets, GEMINI_KEY, editar</li>
-            <li>Cole a chave nova e toque em Deploy</li>
-            <li>Volte aqui e toque em Testar agora. Só apague a chave antiga depois que der verde</li>
+            <li>Cole em <b>Chave da IA</b>, aqui em cima, e toque em <b>Testar e salvar</b></li>
+            <li>Ela só é trocada se funcionar. Deu certo, pode apagar a antiga no Google</li>
           </ol>
         </details>
         <details><summary>Não aparece a localização dele</summary>

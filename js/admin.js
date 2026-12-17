@@ -54,8 +54,8 @@ async function acao(path, body) {
 const IA = {
   ok: ['ok', 'A IA está funcionando. Se alguém não consegue ler foto, o problema é o acesso ou o limite dessa pessoa.'],
   ocupada: ['warn', 'A IA está no limite de pedidos agora. Espere alguns minutos. Enquanto isso eles usam Ler sem IA ou Digitar.'],
-  chave: ['bad', 'O Google recusou a sua chave. Troque a GEMINI_KEY no Cloudflare (passo a passo logo abaixo).'],
-  'sem-chave': ['bad', 'Não tem chave cadastrada no servidor. Cadastre a GEMINI_KEY no Cloudflare.'],
+  chave: ['bad', 'O Google recusou a sua chave. Cole uma nova em Chave da IA, logo abaixo.'],
+  'sem-chave': ['bad', 'Não tem chave cadastrada. Cole uma em Chave da IA, logo abaixo.'],
   modelo: ['bad', 'O modelo de IA configurado não existe mais. Essa precisa do notebook: MODELO em servidor/wrangler.toml.'],
   fora: ['warn', 'A IA do Google não respondeu agora. Teste de novo em alguns minutos.'],
 };
@@ -72,6 +72,54 @@ $('#testar-ia').onclick = async () => {
   }
   box.replaceChildren(el('p', { className: `alert-box ${tipo}`, textContent: texto }));
   b.disabled = false;
+};
+
+const ORIGEM = {
+  painel: 'Em uso: a chave que você salvou por aqui.',
+  cloudflare: 'Em uso: a chave cadastrada no Cloudflare.',
+  nenhuma: 'Nenhuma chave cadastrada. A leitura com IA está parada.',
+};
+let geral = 0;
+async function carregarConfig() {
+  const r = await api('/admin/config').catch(() => null);
+  if (r?.status !== 200) {
+    $('#geral').textContent = $('#chave-atual').textContent = r?.status === 404 ? 'O servidor é de uma versão antiga. Publique o servidor de novo pra mexer nisso por aqui.' : 'Não consegui carregar agora.';
+    return;
+  }
+  geral = r.dados.limite;
+  $('#geral').textContent = `Hoje foram ${r.dados.hoje} de ${geral} fotos.`;
+  $('#chave-atual').textContent = ORIGEM[r.dados.chave];
+  $('#chave-cloudflare').hidden = r.dados.chave !== 'painel';
+}
+
+$('#mudar-geral').onclick = async () => {
+  const v = await perguntar('Quantas fotos por dia, somando todo mundo?', String(geral || 1500));
+  if (v === null || !await acao('/admin/config', { limite: +v })) return;
+  status(`Limite geral agora é ${+v} fotos por dia.`, 'ok');
+  carregarConfig();
+};
+
+$('#form-chave').onsubmit = async e => {
+  e.preventDefault();
+  const chave = $('#chave').value.trim();
+  if (!chave) return status('Cole a chave nova primeiro.', 'bad');
+  const b = e.submitter ?? $('#form-chave button');
+  b.disabled = true;
+  status('Testando a chave...');
+  scrollTo(0, 0);
+  if (await acao('/admin/config', { chave })) {
+    $('#chave').value = '';
+    status('Chave testada e salva. Já vale pra todo mundo.', 'ok');
+    carregarConfig();
+  }
+  b.disabled = false;
+};
+
+$('#chave-cloudflare').onclick = async () => {
+  if (!await confirmar('A chave salva por aqui é apagada e o app volta a usar a que está cadastrada no Cloudflare.', 'Voltar')) return;
+  if (!await acao('/admin/config', { chave: null })) return;
+  status('Pronto, usando a chave do Cloudflare.', 'ok');
+  carregarConfig();
 };
 
 async function listar() {
@@ -125,6 +173,7 @@ $('#form-entrar').onsubmit = async e => {
     $('#painel').hidden = false;
     $('#senha').value = '';
     status('');
+    carregarConfig();
   } catch (err) {
     senha = '';
     status(err instanceof TypeError ? 'Não consegui falar com o servidor.' : err.message, 'bad');

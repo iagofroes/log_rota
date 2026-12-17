@@ -41,13 +41,13 @@ async function igual(a, b) {
 const novoCodigo = () => aleatorio(18);
 
 // Faz um pedido mínimo à IA para o admin saber se ela está respondendo. Só devolve a categoria do problema.
-async function testarIA(env) {
-  if (!env.GEMINI_KEY) return 'sem-chave';
+async function testarIA(env, chave) {
+  if (!chave) return 'sem-chave';
   const base = env.GEMINI_URL || 'https://generativelanguage.googleapis.com';
   try {
     const r = await fetch(`${base}/v1beta/models/${env.MODELO}:generateContent`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave },
       body: JSON.stringify({ contents: [{ parts: [{ text: 'Responda só: ok' }] }] }),
       signal: AbortSignal.timeout(10000),
     });
@@ -70,21 +70,34 @@ export class Dados extends DurableObject {
       CREATE TABLE IF NOT EXISTS uso (dia TEXT, id INTEGER, n INTEGER, PRIMARY KEY (dia, id));
       CREATE TABLE IF NOT EXISTS tarefas (id TEXT PRIMARY KEY, nome TEXT, rev INTEGER, visto INTEGER);
       CREATE TABLE IF NOT EXISTS pacotes (tarefa TEXT, id TEXT, dados TEXT, apagado INTEGER, PRIMARY KEY (tarefa, id));
+      CREATE TABLE IF NOT EXISTS config (nome TEXT PRIMARY KEY, valor TEXT);
       CREATE TABLE IF NOT EXISTS ruas (tarefa TEXT, chave TEXT, letra TEXT, PRIMARY KEY (tarefa, chave));
-      CREATE TABLE IF NOT EXISTS ceps (cep TEXT PRIMARY KEY, rua TEXT, bairro TEXT, cidade TEXT, uf TEXT);`);
+      DROP TABLE IF EXISTS ceps;
+      CREATE TABLE IF NOT EXISTS ceps_v2 (cep TEXT PRIMARY KEY, rua TEXT, bairro TEXT, cidade TEXT, uf TEXT);`);
   }
   // Ruas conferidas por alguém, para todos os celulares. Só CEP e nome do lugar: nada de cliente nem número de casa.
   ceps(novos) {
     const s = (v, max) => String(v ?? '').trim().slice(0, max);
-    let total = this.sql.exec('SELECT COUNT(*) AS n FROM ceps').one().n;
+    let total = this.sql.exec('SELECT COUNT(*) AS n FROM ceps_v2').one().n;
     for (const c of novos.slice(0, 500)) {
       const cep = String(c?.cep ?? ''), rua = s(c?.rua, 120);
       if (!/^4[0-8]\d{6}$/.test(cep) || !rua) continue;
-      if (!this.sql.exec('SELECT 1 FROM ceps WHERE cep = ?', cep).toArray().length && total++ >= 20000) continue;
-      this.sql.exec('INSERT INTO ceps VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET rua = ?2, bairro = ?3, cidade = ?4, uf = ?5',
+      if (!this.sql.exec('SELECT 1 FROM ceps_v2 WHERE cep = ?', cep).toArray().length && total++ >= 20000) continue;
+      this.sql.exec('INSERT INTO ceps_v2 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET rua = ?2, bairro = ?3, cidade = ?4, uf = ?5',
         cep, rua, s(c.bairro, 120), s(c.cidade, 120), s(c.uf, 2));
     }
-    return this.sql.exec('SELECT cep, rua, bairro, cidade, uf FROM ceps').toArray();
+    return this.sql.exec('SELECT cep, rua, bairro, cidade, uf FROM ceps_v2').toArray();
+  }
+  // O que o admin mudou pelo painel. O que não está aqui vem do Cloudflare (wrangler.toml e secrets).
+  config() {
+    return Object.fromEntries(this.sql.exec('SELECT nome, valor FROM config').toArray().map(r => [r.nome, r.valor]));
+  }
+  configurar(nome, valor) {
+    if (valor === null) this.sql.exec('DELETE FROM config WHERE nome = ?', nome);
+    else this.sql.exec('INSERT INTO config VALUES (?1, ?2) ON CONFLICT DO UPDATE SET valor = ?2', nome, valor);
+  }
+  usadas(dia) {
+    return this.sql.exec('SELECT COALESCE(SUM(n), 0) AS t FROM uso WHERE dia = ?', dia).one().t;
   }
   conhece(h) {
     return this.sql.exec('SELECT 1 FROM codigos WHERE hash = ?', h).toArray().length > 0;
@@ -193,9 +206,11 @@ export default {
       const img = corpo?.imagem;
       // Só aceita uma foto JPEG. O texto enviado à IA é sempre o nosso, então o servidor não serve para outra coisa.
       if (typeof img !== 'string' || img.length > MAX_IMAGEM || !/^\/9j\/[A-Za-z0-9+/]+=*$/.test(img)) return erro(400, 'envie uma foto JPEG');
-      if (!env.GEMINI_KEY) return erro(500, 'a chave da IA não foi cadastrada no servidor');
+      const cfg = await dados.config();
+      const chave = cfg.chave || env.GEMINI_KEY;
+      if (!chave) return erro(500, 'a chave da IA não foi cadastrada no servidor');
 
-      const r = await dados.usar(await hash(codigo), hoje(), +env.LIMITE_GERAL || 1500);
+      const r = await dados.usar(await hash(codigo), hoje(), +cfg.limite || +env.LIMITE_GERAL || 1500);
       if (r === 'invalido') return erro(401, 'código de acesso inválido');
       if (r === 'limite') return erro(403, 'você chegou no limite de fotos de hoje');
       if (r === 'geral') return erro(403, 'o app chegou no limite de fotos de hoje');
@@ -205,7 +220,7 @@ export default {
       try {
         resp = await fetch(`${base}/v1beta/models/${env.MODELO}:generateContent`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_KEY },
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave },
           body: geminiBody(img, corpo.tipo === 'lista' ? 'lista' : 'etiqueta'),
         });
       } catch {
@@ -241,7 +256,7 @@ export default {
       return r ? json(r) : erro(404, 'essa tarefa não existe mais');
     }
 
-    if (pathname === '/v1/ceps' && req.method === 'POST') {
+    if (pathname === '/v2/ceps' && req.method === 'POST') {
       const codigo = req.headers.get('X-Codigo');
       if (!codigo) return erro(401, 'falta o código de acesso');
       if (!(await dados.conhece(await hash(codigo)))) return erro(401, 'código de acesso inválido');
@@ -260,7 +275,36 @@ export default {
         return erro(401, 'senha incorreta');
       }
       if (pathname === '/admin/codigos' && req.method === 'GET') {
-        return json({ codigos: await dados.listar(hoje()), chave: !!env.GEMINI_KEY, modelo: env.MODELO });
+        return json({ codigos: await dados.listar(hoje()), chave: !!((await dados.config()).chave || env.GEMINI_KEY), modelo: env.MODELO });
+      }
+      if (pathname === '/admin/config' && req.method === 'GET') {
+        const cfg = await dados.config();
+        // Da chave só sai de onde ela vem, nunca o valor.
+        return json({ limite: +cfg.limite || +env.LIMITE_GERAL || 1500, hoje: await dados.usadas(hoje()), chave: cfg.chave ? 'painel' : env.GEMINI_KEY ? 'cloudflare' : 'nenhuma' });
+      }
+      if (pathname === '/admin/config' && req.method === 'POST') {
+        const corpo = await req.json().catch(() => null);
+        if (corpo && 'limite' in corpo) {
+          const limite = Math.trunc(corpo.limite);
+          if (!(limite >= 1 && limite <= 100000)) return erro(400, 'informe um limite entre 1 e 100000');
+          await dados.configurar('limite', String(limite));
+          return json({ ok: true });
+        }
+        if (corpo && 'chave' in corpo) {
+          if (corpo.chave === null) {
+            await dados.configurar('chave', null);
+            return json({ ok: true });
+          }
+          const nova = String(corpo.chave).trim();
+          if (!/^[\w.-]{20,300}$/.test(nova)) return erro(400, 'isso não parece uma chave do Gemini');
+          // Só troca se a chave nova funciona: uma colada errada não derruba a leitura de todo mundo.
+          const teste = await testarIA(env, nova);
+          if (teste === 'chave' || teste === 'modelo') return erro(400, 'o Google recusou essa chave. Nada foi alterado');
+          if (teste === 'fora') return erro(503, 'não consegui testar a chave agora. Nada foi alterado, tente de novo');
+          await dados.configurar('chave', nova);
+          return json({ ok: true });
+        }
+        return erro(400, 'pedido inválido');
       }
       if (pathname === '/admin/codigos' && req.method === 'POST') {
         const corpo = await req.json().catch(() => null);
@@ -272,7 +316,7 @@ export default {
         // O código só aparece nesta resposta. No banco fica o hash.
         return json({ codigo });
       }
-      if (pathname === '/admin/ia' && req.method === 'GET') return json({ ia: await testarIA(env) });
+      if (pathname === '/admin/ia' && req.method === 'GET') return json({ ia: await testarIA(env, (await dados.config()).chave || env.GEMINI_KEY) });
       const m = pathname.match(/^\/admin\/codigos\/(\d+)(\/link)?$/);
       if (m && !m[2] && req.method === 'DELETE') {
         await dados.apagar(+m[1]);

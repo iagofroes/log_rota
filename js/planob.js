@@ -49,7 +49,7 @@ export async function readBarcodes(blob) {
 
 // ---------- memória de CEPs ----------
 
-const MEMORY = 'logrota.ceps';
+const MEMORY = 'logrota.ceps.v2';
 const loadMemory = () => {
   try { return JSON.parse(localStorage.getItem(MEMORY)) || {}; } catch { return {}; }
 };
@@ -68,7 +68,7 @@ export function learn(addr, confirmed) {
 }
 
 // O que foi conferido aqui sobe para o servidor, e o que os colegas conferiram desce.
-const OUTBOX = 'logrota.ceps.enviar';
+const OUTBOX = 'logrota.ceps.v2.enviar';
 const outbox = () => {
   try { return JSON.parse(localStorage.getItem(OUTBOX)) || {}; } catch { return {}; }
 };
@@ -79,7 +79,7 @@ export async function syncCeps() {
   syncingCeps = true;
   const sent = outbox();
   try {
-    const res = await fetch(SERVIDOR + '/v1/ceps', {
+    const res = await fetch(SERVIDOR + '/v2/ceps', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Codigo': codigo },
       body: JSON.stringify({ novos: Object.entries(sent).map(([cep, { rua, bairro, cidade, uf }]) => ({ cep, rua, bairro, cidade, uf })) }),
@@ -100,19 +100,45 @@ export async function syncCeps() {
   }
 }
 
-export async function lookupCep(cep) {
-  const known = loadMemory()[cep];
-  if (known) {
-    const { confirmed, ...addr } = known;
-    return addr;
-  }
+const official = new Map();
+async function correios(cep) {
+  if (official.has(cep)) return official.get(cep);
+  if (!navigator.onLine) return null;
   try {
-    const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout(6000) });
     const d = res.ok ? await res.json() : null;
-    return d && !d.erro ? { rua: d.logradouro, bairro: d.bairro, cidade: d.localidade, uf: d.uf } : null;
+    const addr = d && !d.erro ? { rua: d.logradouro, bairro: d.bairro, cidade: d.localidade, uf: d.uf } : null;
+    if (addr) official.set(cep, addr);
+    return addr;
   } catch {
     return null;
   }
+}
+
+// Os Correios mandam. A memória entra sem internet, ou para CEP que não tem rua cadastrada.
+export async function lookupCep(cep) {
+  const addr = await correios(cep);
+  if (addr?.rua) return addr;
+  const known = loadMemory()[cep];
+  if (!known) return addr;
+  const { confirmed, ...saved } = known;
+  return saved;
+}
+
+const semTipo = rua => words(rua).split(' ').filter(w => !/^(rua|r|avenida|av|estrada|estr|est|travessa|trav|tv|alameda|al|praca|pc|ladeira|lad|do|da|de|dos|das)$/.test(w)).join(' ');
+
+// Confere a rua lida com a rua do CEP. Devolve a rua a usar e, se as duas não batem, o aviso.
+export async function checkStreet(rua, cep) {
+  if ((cep || '').length !== 8) return { rua };
+  const certa = (await correios(cep))?.rua;
+  if (!certa) return { rua };
+  if (!rua) return { rua: certa };
+  const [lida, oficial] = [semTipo(rua), semTipo(certa)];
+  if (!lida || !oficial) return { rua };
+  if (lida === oficial) return { rua: certa };
+  const nums = s => (s.match(/\b\d+\b/g) ?? []).join();
+  if (nums(lida) === nums(oficial) && (streetDistance(lida, oficial) !== Infinity || streetDistance(oficial, lida) !== Infinity)) return { rua: certa };
+  return { rua, aviso: `a IA leu "${rua}", mas o CEP é de "${certa}". Confira o endereço` };
 }
 
 // ---------- OCR ----------

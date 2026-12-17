@@ -6,7 +6,7 @@ import { confirmar, perguntar } from './aviso.js';
 import * as tarefas from './tarefas.js';
 import { eu, criarSala, sincronizar } from './equipe.js';
 import { divide, place, describe } from './trechos.js';
-import { queue, learn, syncCeps, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
+import { queue, learn, syncCeps, checkStreet, lookupCep, readBarcodes, readWithoutAI } from './planob.js';
 
 const $ = sel => document.querySelector(sel);
 const STORE = tarefas.STORE;
@@ -312,6 +312,9 @@ async function readPhoto(blob) {
     const code = bars.length === 1 ? bars[0] : bars.find(c => c === cleanCode(d.rastreio));
     if (code) Object.assign(d, { rastreio: code, codigos: [code, d.rastreio, ...(d.codigos ?? [])] });
   }
+  const conferido = await checkStreet(d.rua, addrOf(d).cep);
+  d.rua = conferido.rua;
+  if (conferido.aviso) d.duvida = true;
   if (!d.duvida) learn(addrOf(d), false);
   const fixed = fixExisting(d);
   if (fixed) {
@@ -321,7 +324,7 @@ async function readPhoto(blob) {
   const stop = addPackage({ ...d, status: 'pendente', motivo: '' }, !!d.duvida);
   if (!stop) return 'esse pacote já estava na lista';
   signal(stop);
-  return '';
+  return conferido.aviso || '';
 }
 
 // Falhas passageiras (sem sinal, limite, servidor fora) são tentadas de novo sozinhas.
@@ -568,7 +571,8 @@ async function editPackage(stop, pkg) {
     return status('Já existe outro pacote com esse código. Nada foi alterado.', 'bad');
   }
   $('#signal').hidden = true;
-  learn(addrOf(d), true);
+  // Só é uma correção de endereço se a pessoa mexeu na rua ou no CEP. Corrigir o nome não confere a rua.
+  if (d.rua !== stop.addr.rua || addrOf(d).cep !== stop.addr.cep) learn(addrOf(d), true);
   if (JSON.stringify(addrOf(d)) === JSON.stringify(stop.addr)) {
     // Endereço igual: não refaz a busca, para não perder um pino já ajustado.
     Object.assign(pkg, tidy({ nome: d.nome, complemento: d.complemento, recebedor: d.recebedor, rastreio: d.rastreio }));
@@ -601,9 +605,36 @@ async function removePackage(stop, pkg) {
 // ---------- mapa ----------
 
 const map = L.map('map').setView([-12.905, -38.42], 12);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19, attribution: '&copy; OpenStreetMap',
-}).addTo(map);
+const esri = (layer, props = {}) => L.tileLayer(`https://server.arcgisonline.com/ArcGIS/rest/services/${layer}/MapServer/tile/{z}/{y}/{x}`, { maxZoom: 19, maxNativeZoom: 18, ...props });
+const bases = {
+  Ruas: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }),
+  // Foto de cima, com os nomes das ruas por cima dela.
+  'Satélite': L.layerGroup([
+    esri('World_Imagery', { attribution: '&copy; Esri, Maxar, Earthstar Geographics' }),
+    esri('Reference/World_Transportation'),
+    esri('Reference/World_Boundaries_and_Places'),
+  ]),
+};
+let base = localStorage.getItem('logrota.mapa') === 'Satélite' ? 'Satélite' : 'Ruas';
+bases[base].addTo(map);
+const baseBtn = L.DomUtil.create('button', 'map-btn base');
+baseBtn.type = 'button';
+const renderBase = () => {
+  baseBtn.textContent = base === 'Ruas' ? 'Satélite' : 'Ruas';
+  $('#map').classList.toggle('satelite', base !== 'Ruas');
+};
+L.DomEvent.disableClickPropagation(baseBtn);
+baseBtn.onclick = () => {
+  bases[base].remove();
+  base = base === 'Ruas' ? 'Satélite' : 'Ruas';
+  bases[base].addTo(map);
+  localStorage.setItem('logrota.mapa', base);
+  renderBase();
+};
+const baseControl = L.control({ position: 'topright' });
+baseControl.onAdd = () => baseBtn;
+baseControl.addTo(map);
+renderBase();
 const layer = L.layerGroup().addTo(map);
 let line = null;
 let picking = false;
@@ -684,11 +715,12 @@ async function whereAmI() {
     );
   });
 }
-let soloAsk = 0;
+let soloAsk = 0, soloId = null;
 async function routeToStop(s, follow = false) {
   const ask = ++soloAsk;
   map.closePopup();
   clearSolo();
+  soloId = s.packages[0].id;
   renderSolo('Calculando a rota...');
   const from = await whereAmI();
   if (ask !== soloAsk) return;
@@ -1148,18 +1180,30 @@ function renderMap() {
   });
 }
 
+function setMode(key) {
+  if (key === state.mode) return;
+  // No mapa grande, o que estava desenhado é refeito no modo novo.
+  const full = !$('#mapfull').hidden;
+  const hadLine = !!state.line;
+  const target = solo && state.stops.find(s => isPending(s) && s.packages.some(p => p.id === soloId));
+  state.mode = key;
+  clearRoute();
+  save();
+  render();
+  if (!full) return;
+  if (target) routeToStop(target, following);
+  else if (hadLine) generateRoute();
+}
+
 function renderModes() {
-  $('#modes').replaceChildren(...Object.entries(MODES).map(([key, m]) => el('button', {
-    textContent: m.label,
-    className: key === state.mode ? 'on' : '',
-    onclick: () => {
-      if (key === state.mode) return;
-      state.mode = key;
-      clearRoute();
-      save();
-      render();
-    },
-  })));
+  for (const box of [$('#modes'), $('#full-modes')]) {
+    box.replaceChildren(...Object.entries(MODES).map(([key, m]) => el('button', {
+      type: 'button',
+      textContent: m.label,
+      className: key === state.mode ? 'on' : '',
+      onclick: () => setMode(key),
+    })));
+  }
 }
 
 function renderDelivery() {
