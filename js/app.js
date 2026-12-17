@@ -632,7 +632,63 @@ map.on('click', e => {
   status('');
 });
 
+// Onde a pessoa está agora. O GPS só fica ligado com o mapa na tela, para não gastar bateria.
+let watchId = null, me = null, following = false, gpsDenied = false;
+const followBtn = el('button', { type: 'button', className: 'follow' });
+L.DomEvent.disableClickPropagation(followBtn);
+const followControl = L.control({ position: 'bottomright' });
+followControl.onAdd = () => followBtn;
+followControl.addTo(map);
+
+function renderFollow() {
+  followBtn.textContent = gpsDenied ? 'Localização bloqueada' : !me ? 'Procurando você...' : following ? 'Acompanhando' : 'Me acompanhar';
+  followBtn.classList.toggle('on', following && !!me);
+}
+followBtn.onclick = () => {
+  if (gpsDenied) return status('O celular não deixou o app ver sua localização. Libere a localização desse site nas permissões do navegador.', 'bad');
+  following = !following;
+  if (following && me) map.setView(me.dot.getLatLng(), Math.max(map.getZoom(), 17));
+  renderFollow();
+};
+// Arrastou o mapa: a pessoa quer olhar outro lugar.
+map.on('dragstart', () => { following = false; renderFollow(); });
+
+function onPosition({ coords }) {
+  const at = [coords.latitude, coords.longitude];
+  gpsDenied = false;
+  if (me) {
+    me.dot.setLatLng(at);
+    me.area.setLatLng(at).setRadius(coords.accuracy);
+  } else {
+    me = {
+      area: L.circle(at, { radius: coords.accuracy, stroke: false, fillColor: '#1a73e8', fillOpacity: .12, interactive: false }).addTo(map),
+      dot: L.marker(at, { icon: L.divIcon({ className: 'me', iconSize: [18, 18] }), interactive: false, keyboard: false, zIndexOffset: 1000 }).addTo(map),
+    };
+  }
+  if (following) map.panTo(at);
+  renderFollow();
+}
+
+function syncWatch() {
+  const want = document.visibilityState === 'visible' && $('#map').offsetParent !== null && !!navigator.geolocation && isSecureContext;
+  followBtn.hidden = !navigator.geolocation || !isSecureContext;
+  if (want && watchId == null) {
+    renderFollow();
+    watchId = navigator.geolocation.watchPosition(onPosition, e => {
+      if (e.code !== e.PERMISSION_DENIED) return;
+      gpsDenied = true;
+      renderFollow();
+    }, { enableHighAccuracy: true, maximumAge: 5000 });
+  } else if (!want && watchId != null) {
+    navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+}
+document.addEventListener('visibilitychange', syncWatch);
+
 function fit() {
+  // Enquanto o mapa acompanha a pessoa, nada puxa ele de volta para a rota inteira.
+  if (following && me) return;
   if ($('#tab-entregar').hidden) return;
   const pts = state.stops.filter(s => s.lat != null).map(s => [s.lat, s.lon]);
   if (state.start) pts.push([state.start.lat, state.start.lon]);
@@ -1176,6 +1232,7 @@ function render() {
   renderReport();
   renderSearch();
   renderAlerts();
+  syncWatch();
 }
 
 function showTab(name) {
@@ -1183,6 +1240,7 @@ function showTab(name) {
   for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
   for (const t of ['organizar', 'entregar', 'resumo']) $(`#tab-${t}`).hidden = t !== name;
   renderAlerts();
+  syncWatch();
   if (name === 'entregar') {
     map.invalidateSize();
     fit();

@@ -183,6 +183,10 @@ input[type=checkbox] { accent-color: var(--azul); }
 .pin.bad { background: var(--vermelho); }
 .pin.done { background: var(--verde); }
 .pin.home { background: var(--texto); }
+.me { border-radius: 50%; background: #1a73e8; border: 3px solid var(--branco); box-shadow: 0 0 0 1px #1a73e855, 0 1px 4px #0007; transition: transform .6s linear; }
+.leaflet-zoom-anim .me { transition: none; }
+.follow { padding: 9px 12px; font-size: 13px; font-weight: 600; background: var(--branco); color: var(--azul); box-shadow: 0 1px 4px #0003; }
+.follow.on { background: var(--azul); border-color: var(--azul); color: var(--branco); }
 
 dialog { border: 1px solid var(--linha); border-radius: var(--raio); width: min(92vw, 420px); padding: 16px; }
 dialog h2 { margin: 0 0 10px; font-size: 17px; }
