@@ -2,6 +2,7 @@ import { readLabel } from './extract.js';
 import { geocode } from './geo.js';
 import { bestRoute, MODES } from './route.js';
 import { SERVIDOR } from './config.js';
+import { confirmar, perguntar } from './aviso.js';
 import * as tarefas from './tarefas.js';
 import { eu, criarSala, sincronizar } from './equipe.js';
 import { divide, place, describe } from './trechos.js';
@@ -526,7 +527,7 @@ async function renderQueue() {
             finally { working = false; renderQueue(); }
           } }),
           el('button', { textContent: 'Descartar', disabled: working, onclick: async () => {
-            if (!confirm('Descartar essa foto? O pacote não vai entrar na lista.')) return;
+            if (!await confirmar('Descartar essa foto? O pacote não vai entrar na lista.', 'Descartar')) return;
             await queue.remove(item.id);
             renderQueue();
           } }),
@@ -584,8 +585,11 @@ async function editPackage(stop, pkg) {
   clearRoute();
 }
 
-function removePackage(stop, pkg) {
-  if (!confirm('Remover esse pacote da lista?')) return;
+async function removePackage(stop, pkg) {
+  if (!await confirmar('Remover esse pacote da lista?', 'Remover')) return;
+  // A sincronização pode ter trocado a parada enquanto a pergunta estava aberta.
+  stop = state.stops.find(s => s.packages.some(p => p.id === pkg.id));
+  if (!stop) return;
   stop.packages = stop.packages.filter(p => p.id !== pkg.id);
   if (!stop.packages.length) state.stops = state.stops.filter(s => s !== stop);
   $('#signal').hidden = true;
@@ -620,8 +624,9 @@ function drawRoute() {
   $('#summary').textContent = state.summary || '';
 }
 
-function setStart(lat, lon) {
-  state.start = { lat, lon };
+// manual: a pessoa escolheu o ponto no mapa, e o "Gerar melhor rota" não troca ele pelo GPS.
+function setStart(lat, lon, manual = false) {
+  state.start = { lat, lon, ...(manual && { manual }) };
   clearRoute();
   save();
   render();
@@ -645,8 +650,8 @@ function movePin(s, lat, lon) {
 
 const movedPins = () => state.stops.filter(s => toDeliver(s) && s.precision === 'manual');
 
-function resetMap() {
-  if (!confirm('Voltar os pontos que você moveu pro lugar original e apagar o ponto de partida e a rota?\n\nOs pacotes e o que já foi entregue não mudam.')) return;
+async function resetMap() {
+  if (!await confirmar('Voltar os pontos que você moveu pro lugar original e apagar o ponto de partida e a rota?\n\nOs pacotes e o que já foi entregue não mudam.', 'Resetar')) return;
   hideToast();
   following = false;
   state.start = null;
@@ -670,7 +675,7 @@ map.on('click', e => {
   if (!picking) return;
   picking = false;
   $('#map').classList.remove('picking');
-  setStart(e.latlng.lat, e.latlng.lng);
+  setStart(e.latlng.lat, e.latlng.lng, true);
   status('');
 });
 
@@ -788,8 +793,8 @@ function moveSelect(s, g) {
 
 function sidesToggle(g) {
   const input = el('input', { type: 'checkbox', checked: !!state.sides[g] });
-  input.onchange = () => {
-    if (!confirm(`Isso refaz os trechos da rua ${g}. Se as sacolas dela já estavam prontas, vai precisar separar de novo. Continuar?`)) {
+  input.onchange = async () => {
+    if (!await confirmar(`Isso refaz os trechos da rua ${g}. Se as sacolas dela já estavam prontas, vai precisar separar de novo.`)) {
       input.checked = !input.checked;
       return;
     }
@@ -928,8 +933,9 @@ function othersBox(stops, open) {
     const who = [...new Set(list.map(s => s.com.nome || 'outra pessoa'))].join(' e ');
     box.append(el('div', { className: 'owner' },
       el('span', { textContent: `${unit} · ${list[0].addr.rua || 'sem rua'} · com ${who}` }),
-      el('button', { textContent: 'Pegar pra mim', onclick: () => {
-        if (confirm(`Essa sacola está com ${who}. Pegar pra você?`)) setOwner(list, eu());
+      el('button', { textContent: 'Pegar pra mim', onclick: async () => {
+        const ids = new Set(list.flatMap(s => s.packages.map(p => p.id)));
+        if (await confirmar(`Essa sacola está com ${who}. Pegar pra você?`, 'Pegar')) setOwner(state.stops.filter(s => s.packages.some(p => ids.has(p.id))), eu());
       } }),
     ));
   }
@@ -1015,7 +1021,7 @@ function renderGroups() {
 function renderMap() {
   layer.clearLayers();
   if (state.start) L.marker([state.start.lat, state.start.lon], { icon: icon('▶', 'home') }).addTo(layer);
-  $('#start-label').textContent = state.start ? 'Ponto de partida definido (azul no mapa)' : 'Ponto de partida: não definido';
+  $('#start-label').textContent = state.start ? 'Ponto de partida definido (preto no mapa)' : 'Ponto de partida: onde você estiver ao gerar a rota';
 
   state.stops.forEach((s, i) => {
     if (s.lat == null) return;
@@ -1320,11 +1326,11 @@ for (const dlg of document.querySelectorAll('dialog')) {
   };
   let startedOutside = false;
   dlg.addEventListener('pointerdown', e => { startedOutside = outside(e); });
-  dlg.addEventListener('click', e => {
+  dlg.addEventListener('click', async e => {
     if (!startedOutside || !outside(e)) return;
     startedOutside = false;
-    if (dlg.id === 'dlg-edit' && editValues() !== editBefore && !confirm('Sair sem salvar o que você escreveu?')) return;
-    if (dlg.id === 'dlg-print' && !confirm('Sair sem adicionar os pacotes desse print?')) return;
+    if (dlg.id === 'dlg-edit' && editValues() !== editBefore && !await confirmar('Sair sem salvar o que você escreveu?', 'Sair sem salvar')) return;
+    if (dlg.id === 'dlg-print' && !await confirmar('Sair sem adicionar os pacotes desse print?', 'Sair')) return;
     dlg.close('cancel');
   });
 }
@@ -1379,8 +1385,8 @@ $('#in-max').onchange = e => {
   e.target.value = state.max;
   save();
 };
-$('#btn-close').onclick = () => {
-  if (state.closed && !confirm('Isso refaz os trechos de todas as ruas. Se as sacolas já estavam prontas, vai precisar separar de novo. Continuar?')) return;
+$('#btn-close').onclick = async () => {
+  if (state.closed && !await confirmar('Isso refaz os trechos de todas as ruas. Se as sacolas já estavam prontas, vai precisar separar de novo.')) return;
   state.closed = true;
   for (const g of new Set(state.stops.map(groupOf))) if (g !== '?') divideGroup(g);
   $('#signal').hidden = true;
@@ -1413,7 +1419,24 @@ $('#btn-pick').onclick = () => {
   status('Toque no mapa onde a rota começa.');
 };
 
-$('#btn-route').onclick = generateRoute;
+$('#btn-route').onclick = () => {
+  if (state.start?.manual || !navigator.geolocation || !isSecureContext) return generateRoute();
+  // Com o ponto azul na tela a posição já é conhecida; pedir outra ao GPS pode ficar esperando até estourar o tempo.
+  if (watchId != null && me) {
+    const { lat, lng } = me.dot.getLatLng();
+    setStart(lat, lng);
+    return generateRoute();
+  }
+  const btn = $('#btn-route');
+  btn.disabled = true;
+  status('Pegando sua localização...');
+  const go = () => { btn.disabled = false; generateRoute(); };
+  navigator.geolocation.getCurrentPosition(
+    p => { setStart(p.coords.latitude, p.coords.longitude); go(); },
+    go,
+    { enableHighAccuracy: true, timeout: 10000 },
+  );
+};
 $('#btn-reset-map').onclick = resetMap;
 
 async function generateRoute() {
@@ -1458,7 +1481,7 @@ async function generateRoute() {
 async function clearAll() {
   // Numa tarefa compartilhada, apagar aqui apagaria pra todo mundo: a pessoa só sai dela.
   if (tarefas.atual().sala) {
-    if (!confirm('Sair dessa tarefa? Ela some deste celular e continua com as outras pessoas.')) return;
+    if (!await confirmar('Sair dessa tarefa? Ela some deste celular e continua com as outras pessoas.', 'Sair')) return;
     await queue.clear();
     syncSoon = () => {};
     tarefas.apagar(tarefas.atual().id);
@@ -1470,7 +1493,7 @@ async function clearAll() {
     left && `Ainda ${left === 1 ? 'falta 1 pacote' : `faltam ${left} pacotes`} para entregar.`,
     photos && `${photos === 1 ? 'Tem 1 foto' : `Tem ${photos} fotos`} aguardando leitura.`,
   ].filter(Boolean);
-  if (!confirm(warn.length ? `${warn.join('\n')}\n\nApagar mesmo assim?` : 'Tudo resolvido. Apagar os pacotes e o resumo do dia?')) return;
+  if (!await confirmar(warn.length ? `${warn.join('\n')}\n\nApagar mesmo assim?` : 'Tudo resolvido. Apagar os pacotes e o resumo do dia?', 'Apagar')) return;
   state.routed = false;
   panelOpen = false;
   hideToast();
@@ -1526,16 +1549,16 @@ function renderTasks() {
     return el('div', { className: `task ${current ? 'on' : ''}` },
       el('button', { type: 'button', className: 'open', onclick: () => current ? $('#dlg-tarefas').close() : tarefas.abrir(t.id) },
         t.nome, el('small', { textContent: info })),
-      current && el('button', { type: 'button', textContent: 'Renomear', onclick: () => {
-        const nome = prompt('Nome da tarefa', t.nome)?.trim();
+      current && el('button', { type: 'button', textContent: 'Renomear', onclick: async () => {
+        const nome = (await perguntar('Nome da tarefa', t.nome))?.trim();
         if (!nome) return;
         tarefas.mudar({ nome: nome.slice(0, 60) });
         renderTasks();
         renderTaskbar();
       } }),
-      !current && el('button', { type: 'button', className: 'no', textContent: 'Apagar', onclick: () => {
+      !current && el('button', { type: 'button', className: 'no', textContent: 'Apagar', onclick: async () => {
         const aviso = t.sala ? 'Ela some deste celular e continua com as outras pessoas.' : faltam ? `Ainda tem ${plural(faltam, 'pacote', 'pacotes')} pra entregar nela.` : 'Os pacotes dela serão apagados.';
-        if (!confirm(`Apagar "${t.nome}"? ${aviso}`)) return;
+        if (!await confirmar(`Apagar "${t.nome}"? ${aviso}`, 'Apagar')) return;
         tarefas.apagar(t.id);
         renderTasks();
       } }),

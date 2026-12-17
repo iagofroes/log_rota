@@ -221,6 +221,12 @@ dialog label.btn.scan { display: block; color: var(--azul); border-color: var(--
 /* 16px: abaixo disso o iPhone dá zoom na página ao tocar num campo */
 input:not([type=checkbox]), select, textarea, .admin input, .admin textarea, dialog input, .move select { font-size: 16px; }
 body:has(dialog[open]) { overflow: hidden; }
+dialog.aviso { width: min(88vw, 360px); padding: 20px; border: 0; border-radius: 14px; color: var(--texto); background: var(--branco); box-shadow: 0 8px 30px #0003; }
+dialog.aviso::backdrop { background: #0006; }
+dialog.aviso p { margin: 0; font-size: 16px; line-height: 1.4; white-space: pre-line; }
+dialog.aviso input { width: 100%; box-sizing: border-box; margin-top: 12px; }
+dialog.aviso .row { display: flex; gap: 8px; margin-top: 20px; }
+dialog.aviso .row > * { flex: 1; min-height: 44px; }
 dialog { overscroll-behavior: contain; }
 /* Cancelar e Salvar sempre à vista, mesmo com o formulário rolando */
 #print-list { display: grid; gap: 6px; margin-top: 10px; }

@@ -17,6 +17,7 @@ const files = {
   '/js/prompt.js': ['js/prompt.js', 'text/javascript'],
   '/js/tarefas.js': ['js/tarefas.js', 'text/javascript'],
   '/js/equipe.js': ['js/equipe.js', 'text/javascript'],
+  '/js/aviso.js': ['js/aviso.js', 'text/javascript'],
   '/sw.js': ['sw.js', 'text/javascript'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/icons/192.png': ['icons/192.png', 'image/png'],

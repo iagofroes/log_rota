@@ -1,6 +1,7 @@
 // Painel de admin: cria e cancela códigos de acesso e roda os testes de segurança.
 // A senha fica só na memória desta aba. Quem valida é sempre o servidor.
 import { SERVIDOR } from './config.js';
+import { confirmar } from './aviso.js';
 
 const $ = s => document.querySelector(s);
 let senha = '';
@@ -45,7 +46,7 @@ async function listar() {
         }),
       ),
       el('button', { className: 'no', textContent: 'Cancelar acesso', onclick: async () => {
-        if (!confirm(`${c.nome} vai parar de conseguir ler fotos com a IA. Continuar?`)) return;
+        if (!await confirmar(`${c.nome} vai parar de conseguir ler fotos com a IA.`, 'Cancelar o acesso')) return;
         const r = await api(`/admin/codigos/${c.id}`, { method: 'DELETE' });
         status(r.status === 200 ? `Acesso de ${c.nome} cancelado.` : r.dados?.erro, r.status === 200 ? 'ok' : 'bad');
         listar();
@@ -95,7 +96,7 @@ $('#copiar').onclick = async () => {
 
 // ---------- testes de segurança ----------
 
-const ARQUIVOS = ['index.html', 'admin.html', 'style.css', 'js/app.js', 'js/admin.js', 'js/config.js', 'js/extract.js', 'js/prompt.js', 'js/geo.js', 'js/route.js', 'js/trechos.js', 'js/planob.js', 'js/tarefas.js', 'js/equipe.js', 'sw.js', 'manifest.webmanifest'];
+const ARQUIVOS = ['index.html', 'admin.html', 'style.css', 'js/app.js', 'js/admin.js', 'js/config.js', 'js/extract.js', 'js/prompt.js', 'js/geo.js', 'js/route.js', 'js/trechos.js', 'js/planob.js', 'js/tarefas.js', 'js/equipe.js', 'js/aviso.js', 'sw.js', 'manifest.webmanifest'];
 const PADRAO_CHAVE = /AIza[0-9A-Za-z_-]{30,}/;
 
 async function testes() {
