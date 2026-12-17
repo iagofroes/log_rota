@@ -705,11 +705,19 @@ async function routeToStop(s) {
 
 function pinPopup(s, n) {
   const open = s.packages.filter(p => p.status !== 'entregue');
+  const todo = toDeliver(s) ? s.packages.filter(p => p.status === 'pendente') : [];
+  const act = fn => () => { map.closePopup(); fn(); };
+  const buttons = pkgs => el('div', { className: 'pin-acts' },
+    el('button', { type: 'button', className: 'btn ok', textContent: 'Entregue', onclick: act(() => deliver(pkgs)) }),
+    el('button', { type: 'button', className: 'btn no', textContent: 'Não entregue', onclick: act(() => notDelivered(pkgs)) }),
+  );
   return el('div', { className: 'pin-info' },
     el('small', { textContent: `Parada ${n} · sacola ${unitOf(s)}` }),
     el('b', { textContent: title(s.addr) }),
     (s.addr.bairro || s.addr.cep) && el('small', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
-    ...open.map(pkgInfo),
+    ...open.flatMap(p => todo.length > 1 && todo.includes(p) ? [pkgInfo(p), buttons([p])] : [pkgInfo(p)]),
+    todo.length === 1 && buttons(todo),
+    todo.length > 1 && el('button', { type: 'button', className: 'btn ok', textContent: `Entreguei os ${todo.length} pacotes`, onclick: act(() => deliver(todo)) }),
     isPending(s) && el('button', { type: 'button', className: 'btn primary', textContent: 'Rota até aqui', onclick: () => routeToStop(s) }),
     isPending(s) && el('a', { className: 'btn', textContent: 'Abrir no Maps', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${encodeURIComponent(destination(s))}` }),
   );

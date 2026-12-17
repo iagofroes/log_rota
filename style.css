@@ -195,6 +195,10 @@ input[type=checkbox] { accent-color: var(--azul); }
 .pin-info .info { display: grid; gap: 3px; padding-top: 6px; border-top: 1px solid var(--linha); }
 .pin-info .btn { text-align: center; padding: 10px; }
 .leaflet-container .pin-info a.btn { color: var(--texto); }
+.pin-acts { display: flex; gap: 6px; }
+.pin-acts .btn { flex: 1; padding: 10px 4px; }
+.pin-info .btn.ok { background: var(--verde); border-color: var(--verde); color: var(--branco); font-weight: 600; }
+.pin-info .btn.no { background: var(--branco); color: var(--vermelho); }
 #mapfull { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--branco); }
 #mapfull[hidden] { display: none; }
 #mapfull #map { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; }
