@@ -1,6 +1,6 @@
 import { readLabel } from './extract.js';
 import { geocode } from './geo.js';
-import { bestRoute, MODES } from './route.js';
+import { bestRoute, routeTo, MODES } from './route.js';
 import { SERVIDOR } from './config.js';
 import { confirmar, perguntar } from './aviso.js';
 import * as tarefas from './tarefas.js';
@@ -632,22 +632,6 @@ function setStart(lat, lon, manual = false) {
   render();
 }
 
-function movePin(s, lat, lon) {
-  const before = { lat: s.lat, lon: s.lon, precision: s.precision };
-  const id = s.packages[0].id;
-  // Guarda onde o app tinha achado o endereço, para o "Resetar mapa".
-  if (s.precision !== 'manual') s.orig = before;
-  Object.assign(s, { lat, lon, precision: 'manual' });
-  clearRoute();
-  save();
-  render();
-  showUndo(`Você moveu o ponto de ${title(s.addr)}`, () => {
-    const now = state.stops.find(o => o.packages.some(p => p.id === id));
-    if (now) Object.assign(now, before);
-    clearRoute();
-  });
-}
-
 const movedPins = () => state.stops.filter(s => toDeliver(s) && s.precision === 'manual');
 
 async function resetMap() {
@@ -670,6 +654,108 @@ async function resetMap() {
   map.invalidateSize();
   fit();
 }
+
+// Rota até uma parada só, pedida no balão do pino. Não é salva nem mexe na ordem da rota do dia.
+let solo = null;
+function clearSolo() {
+  solo?.line.remove();
+  solo = null;
+  renderSolo();
+}
+function renderSolo(msg = '') {
+  const bar = $('#solo');
+  bar.hidden = !solo && !msg;
+  bar.querySelector('span').textContent = msg || solo?.text || '';
+}
+function whereAmI() {
+  if (me && watchId != null) {
+    const { lat, lng } = me.dot.getLatLng();
+    return Promise.resolve({ lat, lon: lng });
+  }
+  return new Promise(ok => {
+    if (!navigator.geolocation || !isSecureContext) return ok(state.start);
+    navigator.geolocation.getCurrentPosition(
+      p => ok({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      () => ok(state.start),
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 },
+    );
+  });
+}
+let soloAsk = 0;
+async function routeToStop(s) {
+  const ask = ++soloAsk;
+  map.closePopup();
+  clearSolo();
+  renderSolo('Calculando a rota...');
+  const from = await whereAmI();
+  if (ask !== soloAsk) return;
+  if (!from) return renderSolo('Não sei onde você está. Libere a localização e tente de novo.');
+  const r = await routeTo(from, s, state.mode);
+  if (ask !== soloAsk) return;
+  const dist = r.m < 1000 ? `${Math.round(r.m / 10) * 10} m` : `${(r.m / 1000).toFixed(1)} km`;
+  solo = {
+    line: L.polyline(r.line, { color: '#1a73e8', weight: 6, opacity: .85 }).addTo(map),
+    text: `${title(s.addr)} · ${dist}` + (r.min != null ? ` · ~${Math.max(1, Math.round(r.min))} min` : ' · em linha reta'),
+  };
+  renderSolo();
+  following = false;
+  renderFollow();
+  map.fitBounds(solo.line.getBounds(), { padding: [50, 50], maxZoom: 17 });
+}
+
+function pinPopup(s, n) {
+  const open = s.packages.filter(p => p.status !== 'entregue');
+  return el('div', { className: 'pin-info' },
+    el('small', { textContent: `Parada ${n} · sacola ${unitOf(s)}` }),
+    el('b', { textContent: title(s.addr) }),
+    (s.addr.bairro || s.addr.cep) && el('small', { textContent: [s.addr.bairro, s.addr.cep].filter(Boolean).join(' · ') }),
+    ...open.map(pkgInfo),
+    isPending(s) && el('button', { type: 'button', className: 'btn primary', textContent: 'Rota até aqui', onclick: () => routeToStop(s) }),
+    isPending(s) && el('a', { className: 'btn', textContent: 'Abrir no Maps', target: '_blank', rel: 'noopener', href: `https://www.google.com/maps/dir/?api=1&travelmode=${MODES[state.mode].maps}&destination=${encodeURIComponent(destination(s))}` }),
+  );
+}
+
+// Modo entrega: o mesmo mapa, levado para uma camada em tela cheia e devolvido ao sair.
+const mapHome = document.createComment('mapa');
+function fullMap(on) {
+  if (on === !$('#mapfull').hidden) return;
+  const node = $('#map');
+  if (on) {
+    node.before(mapHome);
+    $('#mapfull').prepend(node);
+    $('#mapfull').hidden = false;
+  } else {
+    mapHome.replaceWith(node);
+    $('#mapfull').hidden = true;
+    soloAsk++;
+    clearSolo();
+  }
+  syncWatch();
+  map.invalidateSize();
+  if (!on) following = false;
+  fit();
+}
+$('#btn-full').onclick = () => fullMap(true);
+$('#full-close').onclick = () => fullMap(false);
+$('#full-route').onclick = async () => {
+  soloAsk++;
+  clearSolo();
+  if (!state.line) {
+    renderSolo('Calculando a melhor rota...');
+    const from = state.start?.manual ? state.start : await whereAmI();
+    if (!from) return renderSolo('Não sei onde você está. Libere a localização e tente de novo.');
+    if (!state.start?.manual) setStart(from.lat, from.lon);
+    await generateRoute();
+    renderSolo(state.line ? '' : 'Não consegui gerar a rota.');
+  }
+  if (!state.line) return;
+  if (me) {
+    following = true;
+    map.setView(me.dot.getLatLng(), 17);
+  }
+  renderFollow();
+};
+$('#solo button').onclick = () => { soloAsk++; clearSolo(); };
 
 map.on('click', e => {
   if (!picking) return;
@@ -1024,19 +1110,15 @@ function renderMap() {
   $('#start-label').textContent = state.start ? 'Ponto de partida definido (preto no mapa)' : 'Ponto de partida: onde você estiver ao gerar a rota';
 
   state.stops.forEach((s, i) => {
-    if (s.lat == null) return;
+    if (s.lat == null || withOther(s)) return;
     const pending = isPending(s);
     const cls = !pending ? (s.packages.some(p => p.status === 'nao') ? 'bad' : 'done') : { ok: '', warn: 'approx', bad: 'bad' }[severity(s)];
     // Paradas na mesma rua caem no mesmo ponto: afasta o desenho para nenhum pino sumir.
     const under = state.stops.slice(0, i).filter(o => o.lat === s.lat && o.lon === s.lon).length;
-    const m = L.marker([s.lat, s.lon + under * 0.00035], {
-      icon: icon(String(i + 1), cls),
-      draggable: pending,
-    }).addTo(layer);
-    m.on('dragend', () => {
-      const p = m.getLatLng();
-      movePin(s, p.lat, p.lng);
-    });
+    const tag = el('span', {}, String(i + 1), el('small', { textContent: unitOf(s) }));
+    L.marker([s.lat, s.lon + under * 0.00035], { icon: icon(tag, cls) })
+      .bindPopup(() => pinPopup(s, i + 1), { maxWidth: 260, minWidth: 210 })
+      .addTo(layer);
   });
 }
 
@@ -1063,6 +1145,7 @@ function renderDelivery() {
   const mineTotal = state.stops.filter(isMine);
 
   // Com a rota pronta, a tela é da entrega; mapa e ajustes ficam atrás de um botão.
+  $('#btn-full').hidden = !pending.length;
   $('#btn-reset-map').hidden = !(state.start || state.line || state.routed || movedPins().length);
   const focused = state.routed && pending.length > 0;
   $('#btn-panel').hidden = !focused;
@@ -1141,20 +1224,26 @@ function renderDelivery() {
   box.append(card);
 
   if (pending.length > 1) list.append(el('li', { className: 'head', textContent: 'Depois' }));
-  for (const n of pending.slice(1)) {
-    list.append(el('li', {},
-      el('span', { className: 'letter small', textContent: unitOf(n) }),
-      el('span', { className: 'name' }, title(n.addr),
-        el('small', { textContent: names(n).join(', ') }),
-        unitOf(n) !== unit && el('small', { textContent: `sacola ${unitOf(n)}` })),
-      el('button', { textContent: 'Ir agora', onclick: () => {
-        state.stops = [n, ...state.stops.filter(o => o !== n)];
-        clearRoute();
-        save();
-        render();
-      } }),
+  pending.slice(1).forEach((n, i) => {
+    const pkgs = n.packages.filter(p => p.status === 'pendente');
+    list.append(el('li', { className: 'next' },
+      el('div', { className: 'top' },
+        el('span', { className: 'letter small', textContent: unitOf(n) }),
+        el('span', { className: 'name' },
+          el('small', { textContent: `Parada ${mineTotal.length - pending.length + i + 2} · sacola ${unitOf(n)} · ${plural(pkgs.length, 'pacote', 'pacotes')}` }),
+          el('b', { textContent: title(n.addr) }),
+          (n.addr.bairro || n.addr.cep) && el('small', { textContent: [n.addr.bairro, n.addr.cep].filter(Boolean).join(' · ') }),
+        ),
+        el('button', { textContent: 'Ir agora', onclick: () => {
+          state.stops = [n, ...state.stops.filter(o => o !== n)];
+          clearRoute();
+          save();
+          render();
+        } }),
+      ),
+      ...pkgs.map(pkgInfo),
     ));
-  }
+  });
 }
 
 // Não entregues escolhidos para uma nova tentativa. O que não foi tocado segue o padrão do motivo.

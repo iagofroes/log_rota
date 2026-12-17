@@ -71,6 +71,16 @@
     <section id="tab-entregar" hidden>
       <div id="current"></div>
 
+      <button id="btn-full" class="btn panel-toggle" hidden>Modo entrega (mapa grande)</button>
+      <div id="mapfull" hidden>
+        <div class="full-bar">
+          <div id="solo" hidden><span></span><button type="button" aria-label="Fechar rota">✕</button></div>
+          <div class="row">
+            <button id="full-close" class="btn">Sair</button>
+            <button id="full-route" class="btn primary">Seguir a melhor rota</button>
+          </div>
+        </div>
+      </div>
       <button id="btn-panel" class="btn panel-toggle" hidden></button>
       <div id="panel">
         <div id="modes" class="modes"></div>

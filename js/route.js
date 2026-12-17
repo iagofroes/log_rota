@@ -89,6 +89,18 @@ function orderByUnit(m, units) {
   return order;
 }
 
+// Caminho até uma parada só. Sem o serviço de ruas, devolve a linha reta.
+export async function routeTo(from, to, modeKey) {
+  const mode = MODES[modeKey];
+  try {
+    const r = (await osrm(mode, 'route', [from, to], '?overview=full&geometries=geojson')).routes[0];
+    return { line: r.geometry.coordinates.map(([lon, lat]) => [lat, lon]), m: r.distance, min: r.duration / 60 };
+  } catch {
+    const m = haversine(from, to);
+    return { line: [[from.lat, from.lon], [to.lat, to.lon]], m, min: null };
+  }
+}
+
 export async function bestRoute(start, stops, unitOf, modeKey) {
   const mode = MODES[modeKey];
   const order = orderByUnit(await matrix(mode, [start, ...stops]), stops.map(unitOf));
