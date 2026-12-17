@@ -230,26 +230,29 @@ function addPackage(data, duvida) {
 }
 
 let toastTimer;
+function showUndo(message, undo) {
+  const toast = $('#toast');
+  toast.hidden = false;
+  toast.querySelector('span').textContent = message;
+  toast.querySelector('button').onclick = () => {
+    undo();
+    hideToast();
+    save();
+    render();
+  };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, 5000);
+}
 function offerUndo(pkgs, message) {
   const before = pkgs.map(p => [p.id, p.status, p.motivo, p.por]);
-  return () => {
-    const toast = $('#toast');
-    toast.hidden = false;
-    toast.querySelector('span').textContent = message;
-    toast.querySelector('button').onclick = () => {
-      // Procura pelo id: a sincronização pode ter trocado o objeto do pacote nesse meio tempo.
-      const all = state.stops.flatMap(s => s.packages);
-      for (const [id, st, motivo, por] of before) {
-        const p = all.find(o => o.id === id);
-        if (p) Object.assign(p, { status: st, motivo, por });
-      }
-      hideToast();
-      save();
-      render();
-    };
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, 5000);
-  };
+  return () => showUndo(message, () => {
+    // Procura pelo id: a sincronização pode ter trocado o objeto do pacote nesse meio tempo.
+    const all = state.stops.flatMap(s => s.packages);
+    for (const [id, st, motivo, por] of before) {
+      const p = all.find(o => o.id === id);
+      if (p) Object.assign(p, { status: st, motivo, por });
+    }
+  });
 }
 function hideToast() {
   clearTimeout(toastTimer);
@@ -624,6 +627,45 @@ function setStart(lat, lon) {
   render();
 }
 
+function movePin(s, lat, lon) {
+  const before = { lat: s.lat, lon: s.lon, precision: s.precision };
+  const id = s.packages[0].id;
+  // Guarda onde o app tinha achado o endereço, para o "Resetar mapa".
+  if (s.precision !== 'manual') s.orig = before;
+  Object.assign(s, { lat, lon, precision: 'manual' });
+  clearRoute();
+  save();
+  render();
+  showUndo(`Você moveu o ponto de ${title(s.addr)}`, () => {
+    const now = state.stops.find(o => o.packages.some(p => p.id === id));
+    if (now) Object.assign(now, before);
+    clearRoute();
+  });
+}
+
+const movedPins = () => state.stops.filter(s => toDeliver(s) && s.precision === 'manual');
+
+function resetMap() {
+  if (!confirm('Voltar os pontos que você moveu pro lugar original e apagar o ponto de partida e a rota?\n\nOs pacotes e o que já foi entregue não mudam.')) return;
+  hideToast();
+  following = false;
+  state.start = null;
+  state.routed = false;
+  panelOpen = false;
+  clearRoute();
+  for (const s of movedPins()) {
+    if (s.orig) {
+      Object.assign(s, s.orig);
+      delete s.orig;
+    } else if (navigator.onLine) locate(s);
+  }
+  status('Mapa resetado.', 'ok');
+  save();
+  render();
+  map.invalidateSize();
+  fit();
+}
+
 map.on('click', e => {
   if (!picking) return;
   picking = false;
@@ -987,10 +1029,7 @@ function renderMap() {
     }).addTo(layer);
     m.on('dragend', () => {
       const p = m.getLatLng();
-      Object.assign(s, { lat: p.lat, lon: p.lng, precision: 'manual' });
-      clearRoute();
-      save();
-      render();
+      movePin(s, p.lat, p.lng);
     });
   });
 }
@@ -1018,6 +1057,7 @@ function renderDelivery() {
   const mineTotal = state.stops.filter(isMine);
 
   // Com a rota pronta, a tela é da entrega; mapa e ajustes ficam atrás de um botão.
+  $('#btn-reset-map').hidden = !(state.start || state.line || state.routed || movedPins().length);
   const focused = state.routed && pending.length > 0;
   $('#btn-panel').hidden = !focused;
   $('#btn-panel').textContent = panelOpen ? 'Fechar mapa e rota' : 'Mapa e rota';
@@ -1374,6 +1414,7 @@ $('#btn-pick').onclick = () => {
 };
 
 $('#btn-route').onclick = generateRoute;
+$('#btn-reset-map').onclick = resetMap;
 
 async function generateRoute() {
   const btn = $('#btn-route');
