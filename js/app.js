@@ -55,7 +55,8 @@ window.addEventListener('hashchange', () => takeInvite() && renderAlerts());
 const uid = () => Math.random().toString(36).slice(2, 10);
 const plain = s => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const norm = s => plain(s).replace(/[^a-z0-9]/g, '');
-const addrKey = a => a.rua && a.numero ? [a.rua, a.numero, (a.cep || a.bairro)].map(norm).join('|') : null;
+// Identifica a casa. "02" e "2" são a mesma; sem nenhum dígito (S/N) não dá pra saber, e nunca junta.
+const addrKey = a => a.rua && /\d/.test(a.numero || '') ? [a.rua, norm(a.numero).replace(/^0+(?=\d)/, ''), (a.cep || a.bairro)].map(norm).join('|') : null;
 const addrOf = d => ({
   rua: d.rua || '', numero: d.numero || '', bairro: d.bairro || '',
   cidade: d.cidade || '', uf: d.uf || '', cep: (d.cep || '').replace(/\D/g, ''),
