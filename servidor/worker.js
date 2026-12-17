@@ -70,7 +70,21 @@ export class Dados extends DurableObject {
       CREATE TABLE IF NOT EXISTS uso (dia TEXT, id INTEGER, n INTEGER, PRIMARY KEY (dia, id));
       CREATE TABLE IF NOT EXISTS tarefas (id TEXT PRIMARY KEY, nome TEXT, rev INTEGER, visto INTEGER);
       CREATE TABLE IF NOT EXISTS pacotes (tarefa TEXT, id TEXT, dados TEXT, apagado INTEGER, PRIMARY KEY (tarefa, id));
-      CREATE TABLE IF NOT EXISTS ruas (tarefa TEXT, chave TEXT, letra TEXT, PRIMARY KEY (tarefa, chave));`);
+      CREATE TABLE IF NOT EXISTS ruas (tarefa TEXT, chave TEXT, letra TEXT, PRIMARY KEY (tarefa, chave));
+      CREATE TABLE IF NOT EXISTS ceps (cep TEXT PRIMARY KEY, rua TEXT, bairro TEXT, cidade TEXT, uf TEXT);`);
+  }
+  // Ruas conferidas por alguém, para todos os celulares. Só CEP e nome do lugar: nada de cliente nem número de casa.
+  ceps(novos) {
+    const s = (v, max) => String(v ?? '').trim().slice(0, max);
+    let total = this.sql.exec('SELECT COUNT(*) AS n FROM ceps').one().n;
+    for (const c of novos.slice(0, 500)) {
+      const cep = String(c?.cep ?? ''), rua = s(c?.rua, 120);
+      if (!/^4[0-8]\d{6}$/.test(cep) || !rua) continue;
+      if (!this.sql.exec('SELECT 1 FROM ceps WHERE cep = ?', cep).toArray().length && total++ >= 20000) continue;
+      this.sql.exec('INSERT INTO ceps VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO UPDATE SET rua = ?2, bairro = ?3, cidade = ?4, uf = ?5',
+        cep, rua, s(c.bairro, 120), s(c.cidade, 120), s(c.uf, 2));
+    }
+    return this.sql.exec('SELECT cep, rua, bairro, cidade, uf FROM ceps').toArray();
   }
   conhece(h) {
     return this.sql.exec('SELECT 1 FROM codigos WHERE hash = ?', h).toArray().length > 0;
@@ -225,6 +239,18 @@ export default {
       const ruas = corpo.ruas && typeof corpo.ruas === 'object' ? corpo.ruas : {};
       const r = await dados.sincronizar(tarefa[1], corpo.rev, mudancas, ruas);
       return r ? json(r) : erro(404, 'essa tarefa não existe mais');
+    }
+
+    if (pathname === '/v1/ceps' && req.method === 'POST') {
+      const codigo = req.headers.get('X-Codigo');
+      if (!codigo) return erro(401, 'falta o código de acesso');
+      if (!(await dados.conhece(await hash(codigo)))) return erro(401, 'código de acesso inválido');
+      const texto = await req.text();
+      if (texto.length > 256 * 1024) return erro(413, 'pedido grande demais');
+      let novos = null;
+      try { novos = JSON.parse(texto)?.novos; } catch {}
+      if (!Array.isArray(novos)) return erro(400, 'pedido inválido');
+      return json({ ceps: await dados.ceps(novos) });
     }
 
     if (pathname.startsWith('/admin/')) {
