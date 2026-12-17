@@ -106,8 +106,9 @@ function fixExisting(d) {
 }
 
 const isPending = s => s.packages.some(p => p.status === 'pendente');
-// Numa tarefa compartilhada, o que outra pessoa pegou não entra na minha rota.
-const isMine = s => !s.com || s.com.id === eu().id;
+// Numa tarefa compartilhada, só entra na minha rota a sacola que eu peguei.
+const isMine = s => !tarefas.atual().sala || s.com?.id === eu().id;
+const withOther = s => !!tarefas.atual().sala && !!s.com && s.com.id !== eu().id;
 const toDeliver = s => isPending(s) && isMine(s);
 const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
@@ -800,28 +801,50 @@ function pkgInfo(p) {
   );
 }
 
+function setOwner(stops, com) {
+  for (const s of stops) s.com = com;
+  clearRoute();
+  save();
+  render();
+}
+
 function ownerRow(stops) {
-  const owners = [...new Map(stops.filter(s => s.com).map(s => [s.com.id, s.com])).values()];
   const mine = stops.every(s => s.com?.id === eu().id);
-  const others = owners.filter(o => o.id !== eu().id).map(o => o.nome || 'outra pessoa');
-  const set = com => {
-    if (com && others.length && !confirm(`Essa rua está com ${others.join(' e ')}. Pegar pra você?`)) return;
-    for (const s of stops) s.com = com;
-    clearRoute();
-    save();
-    render();
-  };
   return el('div', { className: 'owner' },
-    el('span', { textContent: mine ? 'Você leva essa rua' : others.length ? `Com ${others.join(' e ')}` : 'Ninguém pegou essa rua ainda' }),
+    el('span', { textContent: mine ? 'Você pegou essa sacola' : 'Ninguém pegou essa sacola ainda' }),
     el('button', mine
-      ? { textContent: 'Soltar', onclick: () => set(null) }
-      : { textContent: 'Eu levo essa rua', onclick: () => set(eu()) }),
+      ? { textContent: 'Soltar', onclick: () => setOwner(stops, null) }
+      : { textContent: 'Pegar sacola', onclick: () => setOwner(stops, eu()) }),
   );
+}
+
+// O que outra pessoa pegou sai da lista. Fica só esta linha recolhida, para destravar se alguém pegou errado.
+function othersBox(stops, open) {
+  const units = new Map();
+  for (const s of stops) units.set(unitOf(s), [...(units.get(unitOf(s)) ?? []), s]);
+  const box = el('details', { className: 'group others', open },
+    el('summary', {}, el('span', { className: 'name' },
+      el('b', { textContent: plural(units.size, 'sacola com outra pessoa', 'sacolas com outras pessoas') }))));
+  box.dataset.group = 'outros';
+  for (const [unit, list] of units) {
+    const who = [...new Set(list.map(s => s.com.nome || 'outra pessoa'))].join(' e ');
+    box.append(el('div', { className: 'owner' },
+      el('span', { textContent: `${unit} · ${list[0].addr.rua || 'sem rua'} · com ${who}` }),
+      el('button', { textContent: 'Pegar pra mim', onclick: () => {
+        if (confirm(`Essa sacola está com ${who}. Pegar pra você?`)) setOwner(list, eu());
+      } }),
+    ));
+  }
+  return box;
 }
 
 function renderGroups() {
   const byGroup = new Map();
+  const others = [];
   for (const s of state.stops) {
+    // Entregue sai do Organizar; continua no Resumo.
+    if (s.packages.every(p => p.status === 'entregue')) continue;
+    if (withOther(s)) { others.push(s); continue; }
     const g = groupOf(s);
     if (!byGroup.has(g)) byGroup.set(g, []);
     byGroup.get(g).push(s);
@@ -830,11 +853,12 @@ function renderGroups() {
   const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.group));
   box.replaceChildren();
 
+  const left = list => list.reduce((n, s) => n + s.packages.filter(p => p.status !== 'entregue').length, 0);
   const letters = [...byGroup.keys()].sort((a, b) => (a === '?') - (b === '?') || a.length - b.length || a.localeCompare(b));
   for (const g of letters) {
     const stops = byGroup.get(g).slice().sort((x, y) => byUnit(x, y) || byNumber(x, y));
     const divided = stops.some(s => s.trecho);
-    const count = stops.reduce((n, s) => n + s.packages.length, 0);
+    const count = left(stops);
     const a = stops[0].addr;
     const worst = g === '?' || stops.some(s => severity(s) === 'bad') ? 'bad' : stops.some(s => severity(s) === 'warn') ? 'warn' : 'ok';
     const details = el('details', { className: `group ${worst}`, open: open.has(g) },
@@ -849,18 +873,19 @@ function renderGroups() {
     );
     details.dataset.group = g;
     if (state.closed && g !== '?') details.append(sidesToggle(g));
-    if (tarefas.atual().sala) details.append(ownerRow(stops));
+    const shared = !!tarefas.atual().sala;
+    if (shared && !divided) details.append(ownerRow(stops));
     let unit = null;
     for (const s of stops) {
       if (divided && unitOf(s) !== unit) {
         unit = unitOf(s);
         const inUnit = stops.filter(o => unitOf(o) === unit);
-        const n = inUnit.reduce((t, o) => t + o.packages.length, 0);
         details.append(el('div', { className: 'trecho' },
           el('b', { textContent: unit }),
           el('span', { textContent: describe(inUnit) }),
-          el('span', { className: 'count', textContent: plural(n, 'pacote', 'pacotes') }),
+          el('span', { className: 'count', textContent: plural(left(inUnit), 'pacote', 'pacotes') }),
         ));
+        if (shared) details.append(ownerRow(inUnit));
       }
       const item = el('div', { className: 'addr' },
         el('h3', { textContent: title(s.addr) }),
@@ -868,6 +893,7 @@ function renderGroups() {
         badges(s),
       );
       for (const p of s.packages) {
+        if (p.status === 'entregue') continue;
         item.append(el('div', { className: 'pkg' },
           pkgInfo(p),
           el('button', { textContent: 'Editar', onclick: () => editPackage(s, p) }),
@@ -879,8 +905,10 @@ function renderGroups() {
     }
     box.append(details);
   }
-  $('#empty').hidden = state.stops.length > 0;
-  $('#close-box').hidden = !state.stops.length;
+  if (others.length) box.append(othersBox(others, open.has('outros')));
+  $('#empty').hidden = byGroup.size > 0 || others.length > 0;
+  $('#empty').textContent = state.stops.length ? 'Tudo entregue. Veja a aba Resumo.' : 'Nenhum pacote ainda. Tire uma foto da etiqueta.';
+  $('#close-box').hidden = !byGroup.size;
   $('#in-max').value = state.max;
   $('#btn-go').hidden = !state.closed;
   $('#btn-close').textContent = state.closed ? 'Refazer a divisão das ruas' : 'Terminei de ler: dividir ruas longas';
@@ -940,8 +968,17 @@ function renderDelivery() {
   $('#panel').hidden = focused && !panelOpen;
 
   if (!pending.length) {
+    const free = state.stops.filter(s => isPending(s) && !s.com);
+    if (tarefas.atual().sala && free.length) {
+      const n = new Set(free.map(unitOf)).size;
+      box.append(
+        el('p', { className: 'empty', textContent: 'Aqui aparecem as sacolas que você pegar. Escolha as suas na aba Organizar.' }),
+        el('button', { className: 'btn wide', textContent: n === 1 ? 'Pegar a sacola que está livre' : `Pegar as ${n} sacolas que estão livres`, onclick: () => setOwner(free, eu()) }),
+      );
+      return;
+    }
     box.append(el('p', { className: 'empty', textContent: state.stops.some(isPending)
-      ? 'O que falta está com outra pessoa. Pra levar uma rua, abra ela na aba Organizar.'
+      ? 'O que falta está com outra pessoa.'
       : state.stops.length
       ? 'Todas as paradas foram finalizadas. Veja a aba Resumo.'
       : 'Nenhum pacote ainda. Comece pela aba Organizar.' }));
