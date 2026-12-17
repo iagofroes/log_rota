@@ -215,6 +215,8 @@ function addPackage(data, duvida) {
   if (same) {
     same.packages.push(pkg);
     same.duvida ||= duvida;
+    // Uma etiqueta completa a outra: o que faltou na primeira leitura vem da segunda.
+    for (const k of ['bairro', 'cidade', 'uf', 'cep']) same.addr[k] ||= addr[k];
     groupOf(same);
     save();
     render();
@@ -315,6 +317,10 @@ async function readPhoto(blob) {
   const conferido = await checkStreet(d.rua, addrOf(d).cep);
   d.rua = conferido.rua;
   if (conferido.aviso) d.duvida = true;
+  else if (addrOf(d).cep.length === 8 && !(d.bairro && d.cidade && d.uf)) {
+    const lugar = await lookupCep(addrOf(d).cep);
+    for (const k of ['bairro', 'cidade', 'uf']) d[k] ||= lugar?.[k] || '';
+  }
   if (!d.duvida) learn(addrOf(d), false);
   const fixed = fixExisting(d);
   if (fixed) {
