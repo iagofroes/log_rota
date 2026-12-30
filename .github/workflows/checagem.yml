@@ -1,0 +1,22 @@
+name: Checagem
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sintaxe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Conferir a sintaxe dos arquivos JavaScript
+        run: |
+          for f in js/*.js sw.js server.mjs servidor/worker.js; do
+            node --check "$f"
+          done
+      - name: Conferir o manifest
+        run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'))"
