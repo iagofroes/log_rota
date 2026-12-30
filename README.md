@@ -25,15 +25,15 @@ App web, pensado para celular, que ajuda entregadores a organizar e roteirizar p
 
 ## Rodando localmente
 
-Requer Node.js.
+Requer Node.js 22 ou mais novo. Não há dependências para instalar.
 
 ```sh
 git clone https://github.com/iagofroes/log_rota.git
 cd log_rota
-node server.mjs
+npm start
 ```
 
-Abra `http://localhost:5173`.
+Abra `http://localhost:5173`. Para testar no celular, use o endereço que o terminal mostra, com o celular no mesmo wifi. Antes de abrir um pull request, rode `npm run check`.
 
 ## Estrutura do projeto
 
