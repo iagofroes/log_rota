@@ -55,6 +55,12 @@ npx wrangler secret put GEMINI_KEY
 npx wrangler secret put ADMIN_SENHA
 npx wrangler deploy
 ```
+## Como contribuir
+
+1. Crie um branch a partir do `main`: `git checkout -b minha-mudanca`.
+2. Faça as mudanças, depois `git add`, `git commit` e `git push -u origin minha-mudanca`.
+3. Abra um pull request para o `main` no GitHub.
+4. Depois da revisão, o pull request é juntado no `main`.
 
 ## Status
 
