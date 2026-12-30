@@ -1,0 +1,10 @@
+{
+  "name": "rotaxe",
+  "private": true,
+  "description": "App web para organizar e roteirizar entregas a partir da foto da etiqueta",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node scripts/checar.mjs"
+  }
+}
