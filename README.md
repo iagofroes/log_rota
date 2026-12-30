@@ -55,6 +55,14 @@ npx wrangler secret put GEMINI_KEY
 npx wrangler secret put ADMIN_SENHA
 npx wrangler deploy
 ```
+## Privacidade
+
+- **Foto da etiqueta:** vai para o Gemini, pelo servidor do Rotaxé ou direto com a chave colada no aparelho.
+- **Endereços:** vão para Nominatim, BrasilAPI e ViaCEP, para virar coordenadas.
+- **Rota:** as coordenadas vão para o OSRM, para calcular o caminho.
+- **Pacotes do dia:** ficam guardados no próprio celular.
+- **Tarefas de equipe:** ficam no servidor e são apagadas depois de 7 dias paradas.
+
 ## Como contribuir
 
 1. Crie um branch a partir do `main`: `git checkout -b minha-mudanca`.
