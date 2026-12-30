@@ -1,5 +1,7 @@
 # Rotaxé
 
+[![Checagem](https://github.com/iagofroes/log_rota/actions/workflows/checagem.yml/badge.svg)](https://github.com/iagofroes/log_rota/actions/workflows/checagem.yml)
+
 App web, pensado para celular, que ajuda entregadores a organizar e roteirizar pacotes a partir da foto da etiqueta, sem digitar endereços.
 
 **Acesse:** https://iagofroes.github.io/log_rota/
