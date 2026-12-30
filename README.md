@@ -72,6 +72,11 @@ npx wrangler deploy
 3. Abra um pull request para o `main` no GitHub.
 4. Depois da revisão, o pull request é juntado no `main`.
 
+## Documentação
+
+- [Como contribuir](CONTRIBUTING.md)
+- [Segurança](SECURITY.md)
+
 ## Status
 
 Em fase de testes.
