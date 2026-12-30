@@ -18,5 +18,7 @@ jobs:
           for f in js/*.js sw.js server.mjs servidor/worker.js; do
             node --check "$f"
           done
+      - name: Conferir os arquivos do servidor local
+        run: node scripts/checar.mjs
       - name: Conferir o manifest
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'))"
