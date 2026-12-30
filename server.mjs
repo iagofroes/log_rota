@@ -30,9 +30,16 @@ const files = {
 createServer(async (req, res) => {
   const hit = files[new URL(req.url, 'http://x').pathname];
   if (!hit) return res.writeHead(404).end('not found');
+  let corpo;
+  try {
+    corpo = await readFile(new URL(hit[0], import.meta.url));
+  } catch (erro) {
+    console.error(`Não consegui ler ${hit[0]}: ${erro.message}`);
+    return res.writeHead(500).end('erro ao ler o arquivo');
+  }
   const tipo = hit[1].startsWith('image/') ? hit[1] : `${hit[1]}; charset=utf-8`;
   res.writeHead(200, { 'Content-Type': tipo, 'Cache-Control': 'no-store' });
-  res.end(await readFile(new URL(hit[0], import.meta.url)));
+  res.end(corpo);
 }).listen(port, () => {
   console.log(`No computador: http://localhost:${port}`);
   for (const list of Object.values(networkInterfaces())) {
