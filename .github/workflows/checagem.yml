@@ -15,10 +15,10 @@ jobs:
           node-version: 22
       - name: Conferir a sintaxe dos arquivos JavaScript
         run: |
-          for f in js/*.js sw.js server.mjs servidor/worker.js; do
+          for f in js/*.js sw.js server.mjs servidor/worker.js scripts/*.mjs; do
             node --check "$f"
           done
       - name: Conferir os arquivos do servidor local
-        run: node scripts/checar.mjs
+        run: npm run check
       - name: Conferir o manifest
         run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'))"
