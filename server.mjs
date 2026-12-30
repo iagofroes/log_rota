@@ -30,7 +30,8 @@ const files = {
 createServer(async (req, res) => {
   const hit = files[new URL(req.url, 'http://x').pathname];
   if (!hit) return res.writeHead(404).end('not found');
-  res.writeHead(200, { 'Content-Type': `${hit[1]}; charset=utf-8`, 'Cache-Control': 'no-store' });
+  const tipo = hit[1].startsWith('image/') ? hit[1] : `${hit[1]}; charset=utf-8`;
+  res.writeHead(200, { 'Content-Type': tipo, 'Cache-Control': 'no-store' });
   res.end(await readFile(new URL(hit[0], import.meta.url)));
 }).listen(port, () => {
   console.log(`No computador: http://localhost:${port}`);
