@@ -33,6 +33,29 @@ node server.mjs
 
 Abra `http://localhost:5173`.
 
+## Estrutura do projeto
+
+| Caminho | O que é |
+|---|---|
+| `index.html`, `style.css` | Tela principal do app |
+| `admin.html`, `js/admin.js` | Tela de administração |
+| `js/` | Módulos do app (leitura da etiqueta, geocodificação, rotas, trechos, plano B, equipe e tarefas) |
+| `js/config.js` | Endereço do servidor da IA. Arquivo público: nunca coloque chave aqui |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Instalação no celular (PWA) e funcionamento offline |
+| `server.mjs` | Servidor local só para testes |
+| `servidor/` | Servidor na nuvem (Cloudflare Worker) que guarda a chave do Gemini |
+
+## Servidor (Cloudflare Worker)
+
+A chave do Gemini fica só no Worker, nunca no app. Os segredos são cadastrados com o Wrangler, e não entram no `wrangler.toml`:
+
+```sh
+cd servidor
+npx wrangler secret put GEMINI_KEY
+npx wrangler secret put ADMIN_SENHA
+npx wrangler deploy
+```
+
 ## Status
 
 Em fase de testes.
