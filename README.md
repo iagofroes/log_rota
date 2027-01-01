@@ -35,6 +35,13 @@ npm start
 
 Abra `http://localhost:5173`. Para testar no celular, use o endereço que o terminal mostra, com o celular no mesmo wifi. Antes de abrir um pull request, rode `npm run check`.
 
+No computador, o app chama o servidor local em `http://localhost:8787`. Para ler etiquetas no teste local, copie `servidor/.dev.vars.example` para `servidor/.dev.vars`, preencha a chave do Gemini e rode, num segundo terminal:
+
+```sh
+cd servidor
+npx wrangler dev
+```
+
 ## Estrutura do projeto
 
 | Caminho | O que é |
