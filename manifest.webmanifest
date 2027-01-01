@@ -3,6 +3,7 @@
   "short_name": "Rotaxé",
   "description": "Organiza e roteiriza entregas",
   "lang": "pt-BR",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
