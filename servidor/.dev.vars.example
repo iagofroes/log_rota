@@ -1,0 +1,5 @@
+# Copie para servidor/.dev.vars (que não vai para o Git) e preencha.
+# Só vale para o "npx wrangler dev"; a produção continua com as variáveis do wrangler.toml.
+ORIGENS=http://localhost:5173
+GEMINI_KEY=
+ADMIN_SENHA=
