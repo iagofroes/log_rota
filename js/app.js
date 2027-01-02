@@ -1422,7 +1422,11 @@ function render() {
 
 function showTab(name) {
   hideToast();
-  for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.tab === name);
+  for (const b of $('#tabs').children) {
+    b.classList.toggle('on', b.dataset.tab === name);
+    if (b.dataset.tab === name) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
   for (const t of ['organizar', 'entregar', 'resumo']) $(`#tab-${t}`).hidden = t !== name;
   renderAlerts();
   syncWatch();
