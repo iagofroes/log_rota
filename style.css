@@ -307,3 +307,8 @@ dialog { overscroll-behavior: contain; }
 .admin .checks { display: grid; gap: 6px; margin-top: 10px; }
 .admin .checks .alert-box { margin: 0; }
 .admin textarea { font: 13px ui-monospace, Consolas, monospace; width: 100%; padding: 10px; border: 1px solid var(--linha); border-radius: var(--raio); }
+
+/* Quem pediu menos animação no celular não vê a engrenagem girar nem o ponto deslizar. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+}
