@@ -20,6 +20,12 @@ for (const html of ['index.html', 'admin.html']) {
   }
 }
 
+// Os ícones do manifest precisam existir, senão o celular instala o app sem ícone.
+const manifest = JSON.parse(readFileSync('manifest.webmanifest', 'utf8'));
+for (const { src } of manifest.icons ?? []) {
+  if (!existsSync(src)) erros.push(`manifest.webmanifest aponta para ${src}, que não existe`);
+}
+
 if (erros.length) {
   console.error(erros.join('\n'));
   process.exit(1);
